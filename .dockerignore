@@ -2,5 +2,6 @@
 !Dockerfile
 !server.mjs
 !integrations.mjs
+!integration-settings.mjs
 !public/
 !public/**
