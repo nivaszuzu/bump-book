@@ -1,0 +1,6 @@
+**
+!Dockerfile
+!server.mjs
+!integrations.mjs
+!public/
+!public/**

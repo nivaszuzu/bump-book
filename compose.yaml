@@ -1,0 +1,29 @@
+services:
+  bloom:
+    build: .
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "${BLOOM_BIND_ADDRESS:-0.0.0.0}:${BLOOM_PORT:-8088}:8080"
+    environment:
+      BLOOM_PASSWORD: "${BLOOM_PASSWORD:-}"
+      BLOOM_PASSWORD_FILE: "${BLOOM_PASSWORD_FILE:-}"
+      BLOOM_COOKIE_SECURE: "${BLOOM_COOKIE_SECURE:-false}"
+      BLOOM_PUBLIC_ORIGIN: "${BLOOM_PUBLIC_ORIGIN:-}"
+      MEALIE_URL: "${MEALIE_URL:-}"
+      MEALIE_TOKEN: "${MEALIE_TOKEN:-}"
+      MEALIE_TOKEN_FILE: "${MEALIE_TOKEN_FILE:-}"
+      RADICALE_URL: "${RADICALE_URL:-}"
+      RADICALE_EVENTS_URL: "${RADICALE_EVENTS_URL:-}"
+      RADICALE_TASKS_URL: "${RADICALE_TASKS_URL:-}"
+      RADICALE_USERNAME: "${RADICALE_USERNAME:-}"
+      RADICALE_PASSWORD: "${RADICALE_PASSWORD:-}"
+      RADICALE_PASSWORD_FILE: "${RADICALE_PASSWORD_FILE:-}"
+    volumes:
+      - bloom-data:/data
+
+volumes:
+  bloom-data:

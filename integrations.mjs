@@ -1,0 +1,361 @@
+function serviceUrl(name) {
+  const value = process.env[name];
+  if (!value) return null;
+  let url;
+  try {
+    url = new URL(value);
+    if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) throw new Error();
+  } catch {
+    throw new Error(name + ' must be an HTTP or HTTPS URL without credentials, query parameters or a fragment.');
+  }
+  if (!url.pathname.endsWith('/')) url.pathname += '/';
+  return url;
+}
+
+function itemText(item) {
+  if (typeof item.display === 'string' && item.display.trim()) return item.display;
+  const quantity = item.disableAmount || !item.quantity ? '' : String(item.quantity);
+  return [quantity, item.unit?.name, item.food?.name, item.note]
+    .filter(value => typeof value === 'string' && value.trim())
+    .join(' ') || 'Shopping item';
+}
+
+const caloriesInKcal = { kcal: 1, calorie: 1, calories: 1, kj: 1 / 4.184 };
+const massInGrams = { kg: 1000, g: 1, gram: 1, grams: 1, mg: 0.001, mcg: 0.000001, ug: 0.000001 };
+const units = {
+  calories: { keys: ['calories'], factors: caloriesInKcal, implicit: 'kcal', scale: 1 },
+  protein: { keys: ['proteinContent', 'protein_content'], factors: massInGrams, implicit: 'g', scale: 1 },
+  carbs: { keys: ['carbohydrateContent', 'carbohydrate_content'], factors: massInGrams, implicit: 'g', scale: 1 },
+  fat: { keys: ['fatContent', 'fat_content'], factors: massInGrams, implicit: 'g', scale: 1 },
+  fiber: { keys: ['fiberContent', 'fiber_content'], factors: massInGrams, implicit: 'g', scale: 1 },
+  folate: { keys: ['folate', 'folateContent', 'folate_content'], factors: massInGrams, scale: 1_000_000 },
+  iron: { keys: ['iron', 'ironContent', 'iron_content'], factors: massInGrams, scale: 1000 },
+  calcium: { keys: ['calcium', 'calciumContent', 'calcium_content'], factors: massInGrams, scale: 1000 },
+};
+const calendarKind = { event: 'VEVENT', task: 'VTODO' };
+const calendarComponents = new Set(Object.values(calendarKind));
+const maxServiceBytes = 4 * 1024 * 1024;
+
+function dateKey(value) {
+  if (typeof value !== 'string' || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)) return null;
+  const parsed = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value ? value : null;
+}
+
+function nutrientAmount(value, { factors, implicit, scale }) {
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  const parts = String(value).trim().match(/^(\d+(?:\.\d+|,\d{1,2})?|\.\d+)\s*([a-zµμ]+)?$/i);
+  if (!parts) return null;
+  const unit = parts[2] === 'Cal' ? 'kcal' : parts[2]?.toLowerCase().replace(/[µμ]/g, 'u') || implicit;
+  if (!Object.hasOwn(factors, unit)) return null;
+  const amount = Number(parts[1].replace(',', '.')) * factors[unit] * scale;
+  return Number.isFinite(amount) ? Number(amount.toPrecision(12)) : null;
+}
+
+function recipeNutrition(recipe) {
+  return Object.fromEntries(Object.entries(units).map(([field, specification]) => {
+    const candidates = specification.keys.map(key => recipe?.nutrition?.[key]);
+    if (!specification.implicit) candidates.push(recipe?.extras?.[field]);
+    const amount = candidates.map(value => nutrientAmount(value, specification)).find(value => value !== null);
+    return [field, amount ?? null];
+  }));
+}
+
+function positiveNumber(value) {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+(?:\.\d+)?$/.test(value.trim()))) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+}
+
+function plannedServings(entry, recipe) {
+  const yieldText = recipe?.recipeYield ?? recipe?.recipe_yield;
+  const servingsInYield = typeof yieldText === 'string' ? /^\s*(\d+(?:\.\d+)?)\s+servings?\s*$/i.exec(yieldText)?.[1] : null;
+  const servings = positiveNumber(recipe?.recipeServings ?? recipe?.recipe_servings) ?? positiveNumber(servingsInYield);
+  const scale = positiveNumber(entry.recipeScale ?? entry.recipe_scale ?? 1);
+  const planned = servings * scale;
+  return Number.isFinite(planned) && planned > 0 ? Number(planned.toPrecision(12)) : null;
+}
+
+function calendarContent(line) {
+  let quoted = false;
+  for (let index = 0; index < line.length; index++) {
+    if (line[index] === '"') quoted = !quoted;
+    if (line[index] === ':' && !quoted) {
+      const property = line.slice(0, index);
+      return {
+        name: property.split(';', 1)[0].toUpperCase(),
+        parameters: property,
+        value: line.slice(index + 1),
+      };
+    }
+  }
+  return null;
+}
+
+function parseCalendar(ics) {
+  const items = [];
+  const types = [];
+  const stack = [];
+  let calendars = 0;
+  let current;
+  for (const line of ics.replace(/^\uFEFF/, '').replace(/\r?\n[ \t]/g, '').split(/\r?\n/)) {
+    if (!line) continue;
+    const property = calendarContent(line);
+    if (!property) return null;
+    if (property.name === 'BEGIN') {
+      const component = property.value.toUpperCase();
+      if (!stack.length) {
+        if (component !== 'VCALENDAR' || calendars > 0) return null;
+        calendars++;
+      }
+      if (stack.length === 1) {
+        types.push(component);
+        current = { component, fields: Object.create(null) };
+      }
+      stack.push(component);
+    } else if (property.name === 'END') {
+      if (stack.at(-1) !== property.value.toUpperCase()) return null;
+      if (stack.length === 2 && calendarComponents.has(current.component)) items.push(current);
+      stack.pop();
+    } else if (stack.length === 2) {
+      current.fields[property.name] ??= property;
+    } else if (!stack.length) {
+      return null;
+    }
+  }
+  return !stack.length && calendars === 1 ? { items, types } : null;
+}
+
+function calendarText(text = '') {
+  return text.replace(/\\([nN\\;,])/g, (_match, escaped) => escaped.toLowerCase() === 'n' ? '\n' : escaped);
+}
+
+function calendarDate(property) {
+  const parts = /^(\d{4})(\d{2})(\d{2})(?:T([01]\d|2[0-3])([0-5]\d)([0-5]\d|60)(Z)?)?$/i.exec(property?.value ?? '');
+  const date = parts && dateKey(parts.slice(1, 4).join('-'));
+  if (!date) return {};
+  const timezoneParameter = /;TZID=(?:"([^"]+)"|([^;]+))/i.exec(property.parameters);
+  const timezone = parts[7] ? 'UTC' : timezoneParameter?.[1] ?? timezoneParameter?.[2] ?? null;
+  return { date, time: parts[4] ? parts[4] + ':' + parts[5] : null, timezone };
+}
+
+function calendarEntry({ component, fields }) {
+  const kind = component === calendarKind.event ? 'event' : 'task';
+  const start = calendarDate((kind === 'task' && fields.DUE) || fields.DTSTART);
+  const end = calendarDate(fields.DTEND);
+  const status = fields.STATUS?.value.toUpperCase() || null;
+  return {
+    uid: calendarText(fields.UID?.value),
+    kind,
+    title: calendarText(fields.SUMMARY?.value) || (kind === 'task' ? 'Untitled task' : 'Untitled event'),
+    notes: calendarText(fields.DESCRIPTION?.value),
+    location: calendarText(fields.LOCATION?.value),
+    date: start.date ?? null,
+    time: start.time ?? null,
+    endDate: end.date ?? null,
+    endTime: end.time ?? null,
+    timezone: start.timezone ?? null,
+    done: kind === 'task' && (status === 'COMPLETED' || Boolean(fields.COMPLETED)),
+    status,
+    recurrence: fields.RRULE?.value ?? null,
+  };
+}
+
+export async function createIntegrations(readSecret, RequestError) {
+  const mealieUrl = serviceUrl('MEALIE_URL');
+  const mealieToken = await readSecret('MEALIE_TOKEN');
+  const radicaleCollections = {
+    event: serviceUrl('RADICALE_EVENTS_URL') ?? serviceUrl('RADICALE_URL'),
+    task: serviceUrl('RADICALE_TASKS_URL'),
+  };
+  const radicaleUser = process.env.RADICALE_USERNAME || '';
+  const radicalePassword = await readSecret('RADICALE_PASSWORD');
+  const radicaleAuthorization = radicaleUser && radicalePassword
+    ? 'Basic ' + Buffer.from(radicaleUser + ':' + radicalePassword, 'utf8').toString('base64')
+    : null;
+  const status = {
+    mealie: Boolean(mealieUrl && mealieToken),
+    radicale: Boolean(radicaleAuthorization && (radicaleCollections.event || radicaleCollections.task)),
+    radicaleEvents: Boolean(radicaleAuthorization && radicaleCollections.event),
+    radicaleTasks: Boolean(radicaleAuthorization && radicaleCollections.task),
+  };
+
+  async function serviceFetch(url, options, service, allowedErrors = []) {
+    try {
+      const response = await fetch(url, {
+        ...options,
+        redirect: 'error',
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!response.ok && !allowedErrors.includes(response.status)) {
+        await response.body?.cancel().catch(() => {});
+        throw new RequestError(502, `${service} returned HTTP ${response.status}.`);
+      }
+      return response;
+    } catch (error) {
+      if (error instanceof RequestError) throw error;
+      throw new RequestError(502, `Could not reach ${service}. Check its server settings.`);
+    }
+  }
+
+  async function serviceText(response, service) {
+    try {
+      if (Number(response.headers.get('content-length')) > maxServiceBytes) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error();
+      }
+      const chunks = [];
+      let size = 0;
+      for await (const chunk of response.body ?? []) {
+        size += chunk.byteLength;
+        if (size > maxServiceBytes) throw new Error();
+        chunks.push(chunk);
+      }
+      return Buffer.concat(chunks, size).toString('utf8');
+    } catch {
+      throw new RequestError(502, `${service} returned an unreadable response or exceeded the size limit.`);
+    }
+  }
+
+  async function mealieRequest(resource, query = {}, allowedErrors = []) {
+    if (!status.mealie) throw new RequestError(503, 'Mealie is not configured.');
+    const url = new URL('api/' + resource, mealieUrl);
+    url.search = new URLSearchParams(query);
+    const response = await serviceFetch(
+      url,
+      { headers: { Authorization: 'Bearer ' + mealieToken, Accept: 'application/json' } },
+      'Mealie',
+      allowedErrors,
+    );
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      return null;
+    }
+    const payload = await serviceText(response, 'Mealie');
+    try {
+      return JSON.parse(payload);
+    } catch {
+      throw new RequestError(502, 'Mealie returned an unexpected response.');
+    }
+  }
+
+  async function mealieEntries(resource, query) {
+    const payload = await mealieRequest('households/' + resource, { page: 1, perPage: -1, ...query });
+    if (!Array.isArray(payload?.items)) throw new RequestError(502, 'Mealie returned an unexpected list response.');
+    return payload.items;
+  }
+
+  function radicaleCollection(kind) {
+    if (!Object.hasOwn(calendarKind, kind)) throw new RequestError(400, 'Choose an event or task.');
+    const collection = radicaleCollections[kind];
+    if (!radicaleAuthorization || !collection) {
+      throw new RequestError(503, kind === 'task' ? 'A Radicale task list is not configured.' : 'A Radicale event calendar is not configured.');
+    }
+    return collection;
+  }
+
+  return {
+    status,
+
+    async mealieLists() {
+      const lists = await mealieEntries('shopping/lists');
+      return lists
+        .filter(list => typeof list?.id === 'string' && typeof list.name === 'string')
+        .map(list => ({ id: list.id, name: list.name }));
+    },
+
+    async mealieItems(list) {
+      if (typeof list !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(list)) {
+        throw new RequestError(400, 'Select a valid shopping list.');
+      }
+      const items = await mealieEntries('shopping/items', { queryFilter: 'shoppingListId=' + list });
+      return items
+        .filter(item => typeof item?.id === 'string' && (!item.shoppingListId || item.shoppingListId === list))
+        .map(item => ({ id: item.id, text: itemText(item), done: item.checked === true }));
+    },
+
+    async mealiePlan(date) {
+      if (!dateKey(date)) throw new RequestError(400, 'Choose a valid meal plan date.');
+      const plan = await mealieEntries('mealplans', { start_date: date, end_date: date });
+      const entries = plan.filter(entry => entry?.date === date && (typeof entry.id === 'string' || Number.isSafeInteger(entry.id)));
+      function recipeKey(entry) {
+        const key = entry.recipe?.id || entry.recipeId || entry.recipe_id || entry.recipe?.slug;
+        return typeof key === 'string' && key.length <= 200 && !/[\/\\\u0000-\u001f]/.test(key) && !['.', '..'].includes(key) ? key : null;
+      }
+      const keys = [...new Set(entries.map(recipeKey).filter(Boolean))];
+      const recipes = new Map();
+      for (let index = 0; index < keys.length; index += 5) {
+        await Promise.all(keys.slice(index, index + 5).map(async key => {
+          const recipe = await mealieRequest('recipes/' + encodeURIComponent(key), {}, [403, 404]);
+          if (recipe) recipes.set(key, recipe);
+        }));
+      }
+      return entries.map(entry => {
+        const recipe = { ...entry.recipe, ...recipes.get(recipeKey(entry)) };
+        const name = [entry.title, recipe.name, entry.text].find(value => typeof value === 'string' && value.trim());
+        return {
+          id: String(entry.id),
+          date,
+          meal: entry.entryType ?? entry.entry_type ?? 'other',
+          name: name?.trim() ?? 'Untitled meal',
+          servings: plannedServings(entry, recipe),
+          nutrition: recipeNutrition(recipe),
+        };
+      });
+    },
+
+    async radicaleCalendar(kind) {
+      const collections = new Map();
+      const kinds = kind ? [kind] : Object.keys(radicaleCollections).filter(key => radicaleCollections[key]);
+      if (!kinds.length || !status.radicale) throw new RequestError(503, 'Radicale is not configured.');
+      for (const key of kinds) {
+        const url = radicaleCollection(key);
+        const members = collections.get(url.href) ?? [];
+        collections.set(url.href, [...members, key]);
+      }
+      const entries = (await Promise.all([...collections].map(async ([url, members]) => {
+        const response = await serviceFetch(new URL(url), {
+          headers: { Authorization: radicaleAuthorization, Accept: 'text/calendar' },
+        }, 'Radicale');
+        const contents = await serviceText(response, 'Radicale');
+        const parsed = parseCalendar(contents);
+        if (!parsed) {
+          throw new RequestError(502, 'Radicale did not return an iCalendar collection. Check its collection URL.');
+        }
+        return parsed.items
+          .filter(item => !item.fields['RECURRENCE-ID'])
+          .map(calendarEntry)
+          .filter(entry => entry.uid && members.includes(entry.kind));
+      }))).flat();
+      const dateOrder = entry => (entry.date ?? '9999-99-99') + (entry.time ?? '');
+      return entries.sort((first, second) => dateOrder(first).localeCompare(dateOrder(second)) || first.title.localeCompare(second.title));
+    },
+
+    async putCalendarEvent(uid, ics, kind = 'event') {
+      const collection = radicaleCollection(kind);
+      if (typeof uid !== 'string' || !/^[A-Za-z0-9._@-]{1,160}$/.test(uid)) {
+        throw new RequestError(400, 'The calendar event identifier is invalid.');
+      }
+      const parsed = typeof ics === 'string' ? parseCalendar(ics) : null;
+      const component = calendarKind[kind];
+      if (!parsed || parsed.types.some(type => ![component, 'VTIMEZONE'].includes(type)) ||
+          parsed.items.length !== 1 || parsed.items[0].fields.UID?.value !== uid) {
+        throw new RequestError(400, `An iCalendar ${kind} with the same identifier is required.`);
+      }
+      const url = new URL(encodeURIComponent(uid) + '.ics', collection);
+      const previous = await serviceFetch(url, {
+        method: 'HEAD',
+        headers: { Authorization: radicaleAuthorization },
+      }, 'Radicale', [404]);
+      const etag = previous.headers.get('etag');
+      const preconditions = previous.status === 404 ? { 'If-None-Match': '*' } : etag ? { 'If-Match': etag } : {};
+      const response = await serviceFetch(url, {
+        method: 'PUT',
+        headers: { Authorization: radicaleAuthorization, 'Content-Type': 'text/calendar; charset=utf-8', ...preconditions },
+        body: ics,
+      }, 'Radicale', [409, 412]);
+      await response.body?.cancel().catch(() => {});
+      if (!response.ok) throw new RequestError(409, 'Radicale rejected a conflicting calendar change. Refresh and try again.');
+    },
+  };
+}

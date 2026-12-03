@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+data/
+secrets/
+node_modules/
+*.bak
+*.tmp
+*bloom-backup*.json
+*bloom-export*.json
+*bloom-recovery*.json
+*bump-book-backup*.json
+10-month-bloom.ics

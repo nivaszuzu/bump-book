@@ -1,0 +1,28 @@
+# Set the image, password and existing writable dataset path before installing.
+services:
+  bloom:
+    image: ghcr.io/your-github-owner/your-github-repository:v1.0.0
+    init: true
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "8088:8080"
+    environment:
+      BLOOM_PASSWORD: ""
+      BLOOM_COOKIE_SECURE: "false"
+      # With an HTTPS proxy, set BLOOM_COOKIE_SECURE to "true" and set BLOOM_PUBLIC_ORIGIN.
+      # BLOOM_PUBLIC_ORIGIN: "https://bloom.example.net"
+      # MEALIE_URL: "https://mealie.example.net"
+      # MEALIE_TOKEN: ""
+      # RADICALE_EVENTS_URL: "https://radicale.example.net/username/calendar/"
+      # RADICALE_TASKS_URL: "https://radicale.example.net/username/tasks/"
+      # RADICALE_USERNAME: ""
+      # RADICALE_PASSWORD: ""
+    volumes:
+      - type: bind
+        source: /mnt/your-pool/bloom-data
+        target: /data
+        bind:
+          create_host_path: false
