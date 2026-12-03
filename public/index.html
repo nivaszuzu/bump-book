@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f9f6fa">
+  <meta name="description" content="A private pregnancy journal, planner, and newborn tracker.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="icon" href="./bloom-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="./bloom-192.png">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./tracker.css">
+  <link rel="stylesheet" href="./studio.css">
+  <script src="./app.js" type="module"></script>
+  <title>Bump Book</title>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div id="app">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <a class="brand" href="#today"><img src="./bloom-192.png" alt="" width="38" height="38"> <span>Bump Book</span></a>
+        <div class="topbar-actions" id="topbar-actions"></div>
+      </div>
+    </header>
+    <div class="layout">
+      <aside class="sidebar" id="sidebar" aria-label="Sidebar"></aside>
+      <main id="main" tabindex="-1">
+        <p class="loading" role="status">Opening your journal…</p>
+        <noscript><p>Enable JavaScript to use Bump Book.</p></noscript>
+      </main>
+    </div>
+    <nav id="mobile-nav" class="mobile-nav" aria-label="Mobile navigation"></nav>
+    <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+  </div>
+</body>
+</html>

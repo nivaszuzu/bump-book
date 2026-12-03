@@ -1,0 +1,15 @@
+{
+  "id": "./",
+  "name": "Bump Book",
+  "short_name": "Bump Book",
+  "description": "Pregnancy, keepsakes, planning, and newborn care.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f9f6fa",
+  "theme_color": "#f9f6fa",
+  "icons": [
+    { "src": "./bloom-192.png", "type": "image/png", "sizes": "192x192", "purpose": "any" },
+    { "src": "./bloom-512.png", "type": "image/png", "sizes": "512x512", "purpose": "any maskable" }
+  ]
+}

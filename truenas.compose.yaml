@@ -8,7 +8,7 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     ports:
-      - "8088:8080"
+      - "2549:8080"
     environment:
       BLOOM_PASSWORD: ""
       BLOOM_COOKIE_SECURE: "false"
@@ -22,7 +22,10 @@ services:
       # RADICALE_PASSWORD: ""
     volumes:
       - type: bind
-        source: /mnt/your-pool/bloom-data
+        # TrueNAS host path for the dataset you supplied.
+        # If "Nivas office nas" is only the share label, replace it with the
+        # pool name shown under Storage -> Datasets (usually /mnt/<pool>/...).
+        source: "/mnt/Nivas office nas/App_config/bumpbook"
         target: /data
         bind:
           create_host_path: false

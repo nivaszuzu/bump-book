@@ -22,15 +22,15 @@ Open `http://localhost:8088`. To use the same journal from another device on you
 ## Publish to GitHub and install on TrueNAS
 
 1. Put the contents of this folder, including the hidden `.github` folder, in a new GitHub repository. A push to `main` runs the container checks and publishes a `:main` image. Push a release tag such as `v1.0.0` for an image with a matching version tag. The workflow targets Linux x86-64. [GitHub container publishing](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images)
-2. Create a private TrueNAS dataset such as `/mnt/POOL/bloom-data`. Give UID 1000 and GID 1000 read/write access. Set up an authorized image pull in TrueNAS if the GHCR package is private.
-3. On TrueNAS SCALE 24.10 or later, open **Apps → Discover → Install via YAML**. Paste `truenas.compose.yaml`. Replace the sample image name and tag, dataset path, and blank password. Change the host port if `8088` is in use. [TrueNAS custom apps](https://apps.truenas.com/managing-apps/installing-custom-apps/#installing-via-yaml)
+2. Create or select the dataset at `/mnt/Nivas office nas/App_config/bumpbook` and give the app access to it. If `Nivas office nas` is a share label rather than the pool name, use the exact mounted path shown by **Storage → Datasets**.
+3. On TrueNAS SCALE 24.10 or later, open **Apps → Discover → Install via YAML**. Paste `truenas.compose.yaml`. Replace the sample image name with your GitHub Container Registry image and set a strong password. The prepared YAML uses host port `2549` and maps it to the app’s internal port `8080`. [TrueNAS custom apps](https://apps.truenas.com/managing-apps/installing-custom-apps/#installing-via-yaml)
 4. When using an HTTPS reverse proxy, set `BLOOM_COOKIE_SECURE: "true"` and set `BLOOM_PUBLIC_ORIGIN` to the external origin, such as `https://bloom.example.net`. Use the HTTPS address on your devices. Keep the HTTP port on the private network.
 
 For an optional GitHub Pages demo, set **Settings → Pages → Source** to **GitHub Actions** and run **Publish optional browser-only demo**. This publishes only `public/`. Pages stores records per browser, and the self-hosted setup provides shared storage and integrations. Use sample records for public demos and the private server for household records. [GitHub Pages workflows](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages)
 
 ## Mobile and reminders
 
-Open the HTTPS address in your mobile browser and use its **Add to Home Screen** or **Install** action. The browser-only edition can open offline after its first successful visit. The shared journal needs a connection to the server.
+Open `http://SERVER-IP:2549` in your mobile browser and use its **Add to Home Screen** or **Install** action. The browser-only edition can open offline after its first successful visit. The shared journal needs a connection to the server.
 
 Bump Book can show reminder alerts while it is open. Export or sync an appointment or reminder from **Care** for your calendar or task app to handle alerts while Bump Book is closed.
 

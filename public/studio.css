@@ -1,0 +1,64 @@
+.care-segments {
+  display: grid;
+  grid-template-columns: 1fr 1fr minmax(0, 1.4fr);
+  gap: .25rem;
+  min-width: 0;
+  padding: .3rem;
+  border: 1px solid var(--line, #dacde0);
+  border-radius: 1rem;
+  background: #f6eef6;
+}
+
+.care-segments > * {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  padding: .55rem .35rem;
+  border-color: transparent;
+  background: transparent;
+  text-align: center;
+}
+
+.care-segments [aria-pressed="true"] {
+  border-color: var(--line, #dacde0);
+  background: #fff;
+  color: var(--brand-strong);
+}
+
+.studio-check {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  min-height: 2.2rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.studio-check input { flex: none; }
+.studio-book-options > summary { cursor: pointer; font-weight: 650; }
+.studio-book-options > .actions { margin-block: .75rem .45rem; }
+.studio-book-entries { max-height: 19rem; overflow: auto; padding: .15rem; }
+
+@media print {
+  .print-sheet.bloom-gift-book { display: block; color: #251c25; }
+  .bloom-gift-book .book-cover {
+    min-height: 180mm;
+    display: grid;
+    place-content: center;
+    gap: 5mm;
+    padding: 13mm;
+    text-align: center;
+    overflow-wrap: anywhere;
+    border-block: 1px solid #bcaabd;
+  }
+  .bloom-gift-book .book-cover:has(+ .book-section) { break-after: page; }
+  .bloom-gift-book .book-cover h1 { max-width: 160mm; font-size: 30pt; line-height: 1.15; }
+  .bloom-gift-book .book-section { break-inside: auto; margin-bottom: 10mm; }
+  .bloom-gift-book .book-section > h2 { margin-bottom: 5mm; break-after: avoid; font-size: 17pt; }
+  .bloom-gift-book .book-entry { break-inside: auto; margin-bottom: 6mm; }
+  .book-entry h3, .book-entry .book-date { break-after: avoid; }
+  .book-entry .book-date, .book-kicker { color: #675569; }
+  .book-kicker { font-size: 11pt; }
+  .book-entry .memory-photo { margin: 3mm 0; max-width: 100%; break-inside: avoid; }
+  .book-entry .memory-notes { margin-top: 2mm; }
+}
