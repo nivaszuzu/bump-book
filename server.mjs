@@ -6,7 +6,8 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { createIntegrations } from './integrations.mjs';
+import { readIntegrationEnvironment } from './integrations.mjs';
+import { createIntegrationSettings } from './integration-settings.mjs';
 
 const scrypt = promisify(deriveKey);
 const maxStateBytes = 40 * 1024 * 1024;
@@ -75,7 +76,7 @@ await access(dataDir, constants.R_OK | constants.W_OK).catch(() => {
   throw new Error('BLOOM_DATA_DIR must be readable and writable by the server user.');
 });
 const stateFile = path.join(dataDir, 'state.json');
-const integrations = await createIntegrations(readSecret, RequestError);
+const integrationSettings = await createIntegrationSettings(dataDir, await readIntegrationEnvironment(readSecret), RequestError);
 let record = await loadRecord();
 let saveQueue = Promise.resolve();
 let pendingSaves = 0;
@@ -253,6 +254,7 @@ async function route(req, res) {
 
   const id = sessionId(req);
   const authenticated = isAuthenticated(id);
+  const integrations = integrationSettings.integrations;
   if (pathname === '/api/status' && req.method === 'GET') {
     return json(res, 200, { server: true, authenticated, integrations: integrations.status });
   }
@@ -263,6 +265,13 @@ async function route(req, res) {
     return json(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0) });
   }
   if (!authenticated) throw new RequestError(401, 'Please sign in.');
+  if (pathname === '/api/integrations/settings' && req.method === 'GET') {
+    return json(res, 200, integrationSettings.describe());
+  }
+  if (pathname === '/api/integrations/settings' && req.method === 'PUT') {
+    const body = await readJson(req, 32 * 1024);
+    return json(res, 200, await integrationSettings.update(body));
+  }
   if (pathname === '/api/state' && req.method === 'GET') return json(res, 200, record);
   if (pathname === '/api/state' && req.method === 'PUT') {
     if (pendingSaves >= 4) return json(res, 503, { error: 'Several saves are in progress. Retry in a moment.' }, { 'Retry-After': 1, Connection: 'close' });

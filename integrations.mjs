@@ -1,5 +1,4 @@
-function serviceUrl(name) {
-  const value = process.env[name];
+export function serviceUrl(value, name) {
   if (!value) return null;
   let url;
   try {
@@ -161,15 +160,32 @@ function calendarEntry({ component, fields }) {
   };
 }
 
-export async function createIntegrations(readSecret, RequestError) {
-  const mealieUrl = serviceUrl('MEALIE_URL');
-  const mealieToken = await readSecret('MEALIE_TOKEN');
-  const radicaleCollections = {
-    event: serviceUrl('RADICALE_EVENTS_URL') ?? serviceUrl('RADICALE_URL'),
-    task: serviceUrl('RADICALE_TASKS_URL'),
+export async function readIntegrationEnvironment(readSecret) {
+  const environmentUrl = name => serviceUrl(process.env[name], name)?.href || '';
+  return {
+    mealie: { url: environmentUrl('MEALIE_URL'), token: await readSecret('MEALIE_TOKEN') },
+    radicale: {
+      eventsUrl: environmentUrl('RADICALE_EVENTS_URL') || environmentUrl('RADICALE_URL'),
+      tasksUrl: environmentUrl('RADICALE_TASKS_URL'),
+      username: process.env.RADICALE_USERNAME || '',
+      password: await readSecret('RADICALE_PASSWORD'),
+    },
   };
-  const radicaleUser = process.env.RADICALE_USERNAME || '';
-  const radicalePassword = await readSecret('RADICALE_PASSWORD');
+}
+
+export async function createIntegrations(readSecret, RequestError) {
+  return configuredIntegrations(await readIntegrationEnvironment(readSecret), RequestError);
+}
+
+export function configuredIntegrations(settings, RequestError) {
+  const url = value => value ? new URL(value) : null;
+  const mealieUrl = url(settings.mealie.url);
+  const mealieToken = settings.mealie.token;
+  const radicaleCollections = {
+    event: url(settings.radicale.eventsUrl),
+    task: url(settings.radicale.tasksUrl),
+  };
+  const { username: radicaleUser, password: radicalePassword } = settings.radicale;
   const radicaleAuthorization = radicaleUser && radicalePassword
     ? 'Basic ' + Buffer.from(radicaleUser + ':' + radicalePassword, 'utf8').toString('base64')
     : null;

@@ -45,6 +45,13 @@ function notify(message) {
   toastTimer = window.setTimeout(() => { toast.hidden = true; }, 5500);
 }
 
+function expireSession() {
+  expirationMessage = 'Your session ended. Sign in again to continue.';
+  state = blankState();
+  mode = 'locked';
+  render();
+}
+
 function rememberedServer() {
   try { return localStorage.getItem(`${storageKey}:server`) === 'yes'; }
   catch { return false; }
@@ -139,12 +146,7 @@ function commit(mutator, { retry = true } = {}) {
         return true;
       }
     } catch (error) {
-      if (error.status === 401) {
-        expirationMessage = 'Your session ended. Sign in again to continue.';
-        state = blankState();
-        mode = 'locked';
-        render();
-      }
+      if (error.status === 401) expireSession();
       notify(error.name === 'QuotaExceededError' ? 'This browser is out of storage. Export a backup and remove unused attachments, or use a private server.' : error.message);
     }
     return false;
@@ -376,6 +378,138 @@ async function restore(source) {
 let installation;
 window.addEventListener('beforeinstallprompt', event => { event.preventDefault(); installation = event; });
 
+function integrationForm(service, initial) {
+  const mealie = service === 'mealie';
+  const title = mealie ? 'Mealie' : 'Radicale';
+  const fields = mealie ? [
+    ['url', 'Mealie base URL', 'url', 'The address of your Mealie server, without /api.'],
+    ['token', 'API token', 'password'],
+  ] : [
+    ['eventsUrl', 'Calendar collection URL', 'url', 'The full URL of the collection used for events.'],
+    ['tasksUrl', 'Task collection URL', 'url', 'The full URL of the collection used for tasks.'],
+    ['username', 'Radicale username', 'text'],
+    ['password', 'Radicale password', 'password'],
+  ];
+  const secretName = mealie ? 'token' : 'password';
+  const hasSecretKey = mealie ? 'hasToken' : 'hasPassword';
+  const controls = Object.fromEntries(fields.map(([name, , type]) => [name, input(name, type, '', {
+    autocomplete: type === 'password' ? 'new-password' : 'off',
+    autocapitalize: 'off', spellcheck: 'false', required: ['url', 'username'].includes(name),
+  })]));
+  const summary = el('div', { class: 'actions' });
+  const secretHint = el('span');
+  const status = el('p', { class: 'muted', role: 'status' });
+  const submit = el('button', { class: 'primary', type: 'submit' }, `Save ${title} settings`);
+  const test = button(`Test ${title} connection`, testConnection);
+  const reset = button(`Reset ${title} settings`, () => {
+    if (window.confirm(`Remove ${title} settings saved in Bump Book and use any settings from TrueNAS?`)) {
+      save({ service, action: 'reset' });
+    }
+  });
+  let current = initial;
+  let busy = false;
+
+  function refreshButtons() {
+    for (const control of Object.values(controls)) control.disabled = busy;
+    submit.disabled = busy;
+    const configured = mealie ? integrations.mealie : integrations.radicaleEvents || integrations.radicaleTasks;
+    test.disabled = busy || !configured;
+    reset.disabled = busy;
+    reset.hidden = !current.saved;
+  }
+
+  function applySettings(next) {
+    current = next;
+    for (const [name] of fields) controls[name].value = name === secretName ? '' : next[name] || '';
+    controls[secretName].required = !next[hasSecretKey];
+    secretHint.textContent = next[hasSecretKey]
+      ? 'Leave blank to keep the current credential. Enter it again when changing the server.'
+      : mealie ? 'Create a token in Mealie under Profile → API Tokens.' : 'Use the password you sign in to Radicale with.';
+    const labels = mealie ? [['Mealie', integrations.mealie]] :
+      [['Radicale events', integrations.radicaleEvents], ['Radicale tasks', integrations.radicaleTasks]];
+    summary.replaceChildren(...labels.map(([name, ready]) => el('span', { class: 'pill' }, `${name} ${ready ? 'configured' : 'unconfigured'}`)));
+    refreshButtons();
+  }
+
+  async function save(body) {
+    if (busy) return;
+    busy = true;
+    refreshButtons();
+    status.textContent = 'Saving…';
+    try {
+      const response = await request('/api/integrations/settings', { method: 'PUT', body });
+      if (mode === 'server') {
+        if (mealie) integrations = { ...integrations, mealie: response.integrations.mealie };
+        else integrations = { ...integrations, radicale: response.integrations.radicale,
+          radicaleEvents: response.integrations.radicaleEvents, radicaleTasks: response.integrations.radicaleTasks };
+      }
+      applySettings(response.settings[service]);
+      status.textContent = body.action === 'save' ? `${title} settings saved.` : `${title} settings reset.`;
+    } catch (error) {
+      if (error.status === 401 && mode === 'server') expireSession();
+      else status.textContent = error.message;
+    } finally {
+      busy = false;
+      refreshButtons();
+    }
+  }
+
+  async function testConnection() {
+    if (busy) return;
+    busy = true;
+    refreshButtons();
+    status.textContent = 'Testing the saved connection…';
+    const checks = mealie ? [['Mealie', '/api/mealie/lists']] : [
+      integrations.radicaleEvents ? ['Radicale events', '/api/radicale/calendar?kind=event'] : null,
+      integrations.radicaleTasks ? ['Radicale tasks', '/api/radicale/calendar?kind=task'] : null,
+    ].filter(Boolean);
+    const results = await Promise.allSettled(checks.map(([, path]) => request(path)));
+    if (mode === 'server' && results.some(result => result.status === 'rejected' && result.reason.status === 401)) {
+      expireSession();
+      return;
+    }
+    status.textContent = results.map((result, i) => result.status === 'fulfilled'
+      ? `${checks[i][0]} connection works.` : `${checks[i][0]} could not connect. ${result.reason.message}`).join(' ');
+    busy = false;
+    refreshButtons();
+  }
+
+  const form = el('form', { class: 'stack', autocomplete: 'off', onSubmit: event => {
+    event.preventDefault();
+    const values = Object.fromEntries(fields.map(([name]) => [name, name === secretName ? controls[name].value : controls[name].value.trim()]));
+    if (!mealie && !values.eventsUrl && !values.tasksUrl) {
+      status.textContent = 'Enter a calendar collection URL, a task collection URL, or both.';
+      controls.eventsUrl.focus();
+      return;
+    }
+    save({ service, action: 'save', ...values });
+  } }, el('div', { class: 'form-grid' }, fields.map(([name, label, , hint]) =>
+    field(label, controls[name], name === secretName ? secretHint : hint))),
+  el('div', { class: 'actions' }, submit, test, reset), status);
+  applySettings(initial);
+  return el('div', { class: 'record stack' }, el('h3', {}, title), summary, form);
+}
+
+function serverIntegrationSettings() {
+  const content = el('div', { class: 'stack' });
+  async function load() {
+    content.replaceChildren(el('p', { class: 'muted', role: 'status' }, 'Loading connection settings…'));
+    try {
+      const response = await request('/api/integrations/settings');
+      if (!content.isConnected || mode !== 'server') return;
+      integrations = response.integrations;
+      content.replaceChildren(integrationForm('mealie', response.settings.mealie), integrationForm('radicale', response.settings.radicale));
+    } catch (error) {
+      if (!content.isConnected) return;
+      if (error.status === 401) return expireSession();
+      const message = error.status === 404 ? 'Update the Bump Book server to manage connections here.' : error.message;
+      content.replaceChildren(el('p', { class: 'error-message', role: 'alert' }, message), button('Try again', load));
+    }
+  }
+  load();
+  return card('Server integrations', el('p', { class: 'muted' }, 'Connect Mealie meal plans and Radicale calendars or task lists. Credentials stay on the server, outside journal backups.'), content);
+}
+
 function settings() {
   const file = input('backup', 'file', '', { accept: '.json,application/json' });
   file.addEventListener('change', async () => {
@@ -391,6 +525,7 @@ function settings() {
   const access = mode === 'server' ? 'Records are stored on the private server and shared across signed-in devices.' :
     'Records are stored in this browser. Export backups if you use this journal on another device or change its address.';
   root.append(heading('Settings', 'Manage your profile, backups, and device access.'),
+    mode === 'server' ? serverIntegrationSettings() : null,
     card('Profile and dates', profileForm()),
     card('Backups', el('p', { class: 'muted' }, access),
       el('p', { class: 'muted' }, 'Exports contain your journal and photos. Keep the file somewhere private.'),
@@ -406,12 +541,7 @@ function settings() {
         const permission = await Notification.requestPermission();
         notify(permission === 'granted' ? 'Open-app reminders are enabled.' : 'Browser notifications are unavailable. You can still add reminders to your calendar.');
       }) : null),
-    mode === 'server' ? card('Server integrations', el('div', { class: 'actions' },
-      el('span', { class: 'pill' }, integrations.mealie ? 'Mealie connected' : 'Mealie unconfigured'),
-      el('span', { class: 'pill' }, integrations.radicaleEvents ? 'Radicale events connected' : 'Radicale events unconfigured'),
-      el('span', { class: 'pill' }, integrations.radicaleTasks ? 'Radicale tasks connected' : 'Radicale tasks unconfigured')),
-    el('p', { class: 'muted' }, 'Configure credentials on TrueNAS. Meals loads your Mealie plan by date. Care shows and publishes Radicale events and tasks.'),
-    button('Sign out', async () => {
+    mode === 'server' ? card('Server access', button('Sign out', async () => {
       try {
         await writeQueue;
         await request('/api/logout', { method: 'POST', body: {} });

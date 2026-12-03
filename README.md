@@ -37,7 +37,7 @@ Bump Book can show reminder alerts while it is open. Export or sync an appointme
 ## Connect your TrueNAS Mealie
 
 1. Create a Mealie API token for the household that holds the meal plan. Use the address that the Bump Book container on TrueNAS can reach. [Mealie API guide](https://mealie.io/documentation/getting-started/api-usage/)
-2. Set `MEALIE_URL` and `MEALIE_TOKEN` in the Bump Book TrueNAS app configuration and restart the app. Keep the token out of the GitHub repo and backups.
+2. Sign in to Bump Book and open **Settings → Server integrations → Mealie**. Enter the base URL without `/api` and the API token, then save the connection.
 3. Open **Track → Meals and nutrition** and select the date. Bump Book brings in the scheduled recipes and any recipe nutrition Mealie supplies. Review meal servings and update your logged portion as needed. Open **Set personal daily targets** to enter the goals you want to compare.
 
 Mealie recipe nutrition is read per serving. Missing values display as unavailable. The upstream standard recipe fields include calories, protein, carbohydrates, fat, and fibre. If you maintain recipe extras for folate, iron, and calcium, use the keys `folate`, `iron`, and `calcium` with explicit units such as `80 µg`, `2 mg`, and `120 mg` per serving. Meal plans and nutrition remain editable in Bump Book. [Mealie nutrition fields](https://github.com/mealie-recipes/mealie/blob/mealie-next/mealie/schema/recipe/recipe_nutrition.py)
@@ -45,11 +45,11 @@ Mealie recipe nutrition is read per serving. Missing values display as unavailab
 ## Connect Radicale and DAVx⁵
 
 1. In Radicale, identify or create a writable calendar for events and a writable task list. A collection configured for both VEVENT and VTODO may use the same URL in both settings. [Radicale documentation](https://radicale.org/v3.html)
-2. Set `RADICALE_EVENTS_URL`, `RADICALE_TASKS_URL`, `RADICALE_USERNAME`, and `RADICALE_PASSWORD` in the Bump Book TrueNAS app configuration. Restart the app.
+2. Sign in to Bump Book and open **Settings → Server integrations → Radicale**. Enter the full collection URLs and the Radicale username and password, then save the connection. Enter one collection URL if you only sync one type of item.
 3. Open **Care → Reminders**. **Send to Radicale** publishes an appointment as a calendar event or a reminder as a task. Send it again after editing to update the same Radicale entry. **Read Radicale calendar** shows records from the connected collections.
 4. On Android, install DAVx⁵ and a supported tasks app such as Tasks.org, jtx Board, or OpenTasks. In DAVx⁵, add your Radicale account using its reachable server URL and your login. Refresh the CalDAV collections, enable the calendar and task list, and run sync. Open your calendar app for events and your tasks app for reminders. [DAVx⁵ accounts](https://manual.davx5.com/accounts_collections.html) · [DAVx⁵ tasks](https://manual.davx5.com/tasks_notes.html)
 
-Docker routes both connections through the server. Keep passwords, tokens, and real journal backups outside the repository.
+The self-hosted app saves these settings on the server separately from the journal, so the JSON journal export excludes credentials. TrueNAS dataset snapshots include the settings. Existing environment variable settings act as defaults until a connection is saved in the app. Resetting a saved connection restores those defaults if present. Use the HTTPS app address when entering credentials remotely.
 
 ## Print a gift book
 

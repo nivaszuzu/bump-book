@@ -4,9 +4,9 @@ WORKDIR /app
 ENV NODE_ENV=production PORT=8080 BLOOM_DATA_DIR=/data
 
 RUN mkdir /data && chown node:node /data && chmod 700 /data
-COPY server.mjs integrations.mjs ./
+COPY server.mjs integrations.mjs integration-settings.mjs ./
 COPY public/ ./public/
-RUN node --check server.mjs && node --check integrations.mjs
+RUN node --check server.mjs && node --check integrations.mjs && node --check integration-settings.mjs
 
 USER node
 EXPOSE 8080
