@@ -6,8 +6,10 @@ import { browserStorage } from './storage.js';
 import { renderPregnancyDate } from './learn.js';
 import { renderPrenatalExercise } from './prenatal.js';
 import { renderArcade } from './arcade.js';
+import { dailyTrend } from './trend.js';
 
 const root = document.querySelector('#main');
+const scrollPane = root.closest('.layout');
 const sidebar = document.querySelector('#sidebar');
 const mobile = document.querySelector('#mobile-nav');
 const actions = document.querySelector('#topbar-actions');
@@ -34,6 +36,7 @@ let writeQueue = Promise.resolve();
 let expirationMessage = '';
 let activityElapsed = 0;
 let activityStarted = 0;
+let editingActivityId;
 let homeDate;
 const cleanups = new Set();
 const reminded = new Set();
@@ -114,6 +117,7 @@ async function boot() {
     }
   }
   render();
+  if (location.hash === '#movement?activity') showActivityLog();
 }
 
 function commit(mutator, { retry = true } = {}) {
@@ -297,7 +301,8 @@ function trackMenu() {
     ['◉', 'Movement and contractions', 'Time sessions and review earlier logs', 'kicks'],
     ['⊕', 'Meals and nutrition', 'Meal plans, nutrients, groceries, and freezer meals', 'food'],
     ['⊞', 'Supplements and medication', 'Daily tablets, scheduled times, and dose history', 'supplements'],
-    ['✧', 'Prenatal exercise', 'Daily ideas, illustrated guides, and timers', 'movement'],
+    ['✧', 'Prenatal exercise', 'Daily movements, demonstrations, and timers', 'movement'],
+    ['↗', 'Daily walking', 'Log a walk and see minutes over time', 'movement?activity'],
     ['▥', 'Weekly weight', 'Log measurements and see changes by pregnancy week', 'weight'],
   ];
   root.append(heading('Track', 'Choose a log to update or review.'),
@@ -306,10 +311,36 @@ function trackMenu() {
         el('span', { class: 'stack compact' }, el('strong', {}, name), el('span', { class: 'muted' }, detail))))));
 }
 
+function isWalk(item) {
+  return item.activityType === 'walk' || (!item.activityType && typeof item.name === 'string' &&
+    /^(?:easy |daily |prenatal )?(?:walk|walking)$/i.test(item.name.trim()));
+}
+
+function showActivityLog() {
+  document.querySelector('#activity-log')?.scrollIntoView({ block: 'start' });
+}
+
 function movement() {
-  const activity = input('activity', 'text', '', { required: true, maxlength: 160, placeholder: 'Walk, stretch, or rest' });
-  const date = input('date', 'date', dateKey(), { required: true });
-  const minutes = input('minutes', 'number', '', { min: 1, max: 1440, required: true });
+  const records = state.records.filter(item => item.kind === 'activity').sort((a, b) =>
+    b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''));
+  const edited = records.find(item => item.id === editingActivityId);
+  const type = select('activityType', [['walk', 'Walking'], ['other', 'Other activity']], edited && !isWalk(edited) ? 'other' : 'walk');
+  const activity = input('activity', 'text', edited?.name || '', { maxlength: 160, placeholder: 'For example, stretching' });
+  const date = input('date', 'date', edited?.date || dateKey(), { required: true });
+  const minutes = input('minutes', 'number', edited?.minutes ?? '', { min: 1, max: 1440, required: true });
+  const distance = input('distanceKm', 'number', edited?.distanceKm ?? '', { min: 0.01, max: 500, step: 0.01, inputmode: 'decimal' });
+  const activityField = field('Activity name', activity);
+  const distanceField = field('Distance (km, optional)', distance);
+  const updateType = () => {
+    const walking = type.value === 'walk';
+    activityField.hidden = walking;
+    activity.required = !walking;
+    activity.disabled = walking;
+    distanceField.hidden = !walking;
+    distance.disabled = !walking;
+  };
+  type.addEventListener('change', updateType);
+  updateType();
   const clock = el('output', { class: 'pill', 'aria-label': 'Elapsed time' });
   const elapsed = () => activityElapsed + (activityStarted ? Date.now() - activityStarted : 0);
   const updateClock = () => {
@@ -327,32 +358,62 @@ function movement() {
   updateClock();
   const tick = window.setInterval(updateClock, 1000);
   cleanups.add(() => window.clearInterval(tick));
+  const submit = el('button', { type: 'submit', class: 'primary' }, edited ? 'Save changes' : 'Save activity');
   const form = el('form', { class: 'stack', onSubmit: async event => {
     event.preventDefault();
-    const record = { kind: 'activity', id: uid(), date: date.value, name: activity.value.trim(),
-      minutes: Number(minutes.value), createdAt: new Date().toISOString() };
-    if (record.name && await commit(draft => { draft.records.push(record); })) {
+    const walking = type.value === 'walk';
+    const name = walking ? (edited && isWalk(edited) && edited.name) || 'Walking' : activity.value.trim();
+    if (!name) { activity.focus(); return; }
+    const record = { kind: 'activity', id: edited?.id || uid(), date: date.value, name, activityType: type.value,
+      minutes: Number(minutes.value), createdAt: edited?.createdAt || new Date().toISOString() };
+    if (walking && distance.value) record.distanceKm = Number(distance.value);
+    submit.disabled = true;
+    editingActivityId = undefined;
+    if (await commit(draft => {
+      if (edited) draft.records = draft.records.map(item => item.id === edited.id ? record : item);
+      else draft.records.push(record);
+    })) {
       activityElapsed = 0;
       activityStarted = 0;
       if (page() === 'movement') render();
+      notify(edited ? 'Activity updated.' : walking ? 'Walk saved.' : 'Activity saved.');
+    } else {
+      editingActivityId = edited?.id;
+      submit.disabled = false;
     }
-  } }, el('div', { class: 'form-grid' }, field('Activity', activity), field('Date', date), field('Minutes', minutes)),
-  el('div', { class: 'actions' }, el('button', { type: 'submit', class: 'primary' }, 'Save activity')));
-  const records = state.records.filter(item => item.kind === 'activity').sort((a, b) => b.date.localeCompare(a.date));
-  root.append(card('Log an activity',
+  } }, el('div', { class: 'form-grid' }, field('Activity', type), activityField, field('Date', date), field('Minutes', minutes), distanceField),
+  el('div', { class: 'actions' }, submit, edited ? button('Cancel edit', () => { editingActivityId = undefined; render(); showActivityLog(); }) : null));
+  const activityLog = card('Log an activity',
     el('div', { class: 'actions' }, clock, toggle,
-      button('Use elapsed time', () => { minutes.value = Math.max(1, Math.round(elapsed() / 60_000)); }),
+      button('Use elapsed time', () => {
+        if (elapsed() > 0) minutes.value = Math.min(1440, Math.max(1, Math.round(elapsed() / 60_000)));
+        else notify('Start the timer before using elapsed time.');
+      }),
       button('Reset timer', () => {
         activityElapsed = 0;
         activityStarted = 0;
         toggle.textContent = 'Start timer';
         updateClock();
-      })), form), card('Activity history', records.length ? records.map(item =>
-    el('div', { class: 'record toolbar' }, el('div', { class: 'stack compact' }, el('strong', {}, item.name),
-      el('span', { class: 'muted' }, `${formatDate(item.date)} · ${item.minutes} min`)),
-    button('Delete', () => {
-      if (window.confirm('Delete this activity?')) commit(draft => { draft.records = draft.records.filter(record => record.id !== item.id); });
-    }, { class: 'danger' }))) : empty('No activity logged yet')));
+      })), form);
+  activityLog.id = 'activity-log';
+  const walkingMinutes = new Map();
+  const walkingDistance = new Map();
+  for (const item of records.filter(isWalk)) {
+    if (Number.isFinite(item.minutes)) walkingMinutes.set(item.date, (walkingMinutes.get(item.date) || 0) + item.minutes);
+    if (Number.isFinite(item.distanceKm)) walkingDistance.set(item.date, (walkingDistance.get(item.date) || 0) + item.distanceKm);
+  }
+  root.append(activityLog,
+    dailyTrend({ title: 'Daily walking', unit: 'min', series: [{ label: 'Minutes walked', values: walkingMinutes }],
+      hint: 'Walks on the same day are added together.' }),
+    ...(walkingDistance.size ? [dailyTrend({ title: 'Walking distance', unit: 'km', series: [{ label: 'Recorded distance', values: walkingDistance }],
+      hint: 'Includes the walks where you entered a distance.' })] : []),
+    card('Activity history', records.length ? records.map(item =>
+      el('div', { class: 'record toolbar' }, el('div', { class: 'stack compact' }, el('strong', {}, item.name),
+        el('span', { class: 'muted' }, [formatDate(item.date), `${item.minutes} min`, item.distanceKm ? `${item.distanceKm} km` : null].filter(Boolean).join(' · '))),
+      button('Edit', () => { editingActivityId = item.id; render(); showActivityLog(); }),
+      button('Delete', () => {
+        if (window.confirm('Delete this activity?')) commit(draft => { draft.records = draft.records.filter(record => record.id !== item.id); });
+      }, { class: 'danger' }))) : empty('No activity logged yet')));
 }
 
 function downloadBackup(data = state, prefix = 'bump-book-backup') {
@@ -402,7 +463,7 @@ function integrationForm(service, initial) {
   const submit = el('button', { class: 'primary', type: 'submit' }, `Save ${title} settings`);
   const test = button(`Test ${title} connection`, testConnection);
   const reset = button(`Reset ${title} settings`, () => {
-    if (window.confirm(`Remove ${title} settings saved in Bump Book and use any settings from TrueNAS?`)) {
+    if (window.confirm(`Remove ${title} settings saved in Bump Book and restore any server defaults?`)) {
       save({ service, action: 'reset' });
     }
   });
@@ -507,7 +568,7 @@ function serverIntegrationSettings() {
     }
   }
   load();
-  return card('Server integrations', el('p', { class: 'muted' }, 'Connect Mealie meal plans and Radicale calendars or task lists. Credentials stay on the server, outside journal backups.'), content);
+  return card('Server integrations', el('p', { class: 'muted' }, 'Save and test your Mealie and Radicale connections here. Credentials stay on your Bump Book server, separate from journal backups.'), content);
 }
 
 function settings() {
@@ -525,7 +586,8 @@ function settings() {
   const access = mode === 'server' ? 'Records are stored on the private server and shared across signed-in devices.' :
     'Records are stored in this browser. Export backups if you use this journal on another device or change its address.';
   root.append(heading('Settings', 'Manage your profile, backups, and device access.'),
-    mode === 'server' ? serverIntegrationSettings() : null,
+    mode === 'server' ? serverIntegrationSettings() : card('Server integrations',
+      el('p', { class: 'muted' }, 'Open your self-hosted Bump Book address and sign in to connect Mealie or Radicale.')),
     card('Profile and dates', profileForm()),
     card('Backups', el('p', { class: 'muted' }, access),
       el('p', { class: 'muted' }, 'Exports contain your journal and photos. Keep the file somewhere private.'),
@@ -549,13 +611,7 @@ function settings() {
         mode = 'locked';
         render();
       } catch (error) { notify(error.message); }
-    })) : null,
-    card('Clear journal', el('p', { class: 'muted' }, 'Export a backup before clearing the profile and every record in this journal.'),
-      button('Clear all records', async () => {
-        if (window.confirm('Permanently clear all records and reset the profile?')) {
-          if (await commit(() => blankState(), { retry: false })) go('today');
-        }
-      }, { class: 'danger' })));
+    })) : null);
 }
 
 function login() {
@@ -572,6 +628,7 @@ function login() {
       mode = 'server';
       expirationMessage = '';
       render();
+      if (location.hash === '#movement?activity') showActivityLog();
     } catch (error) {
       errorLine.textContent = error.message;
       submit.disabled = false;
@@ -617,7 +674,8 @@ function render() {
     else if (current === 'settings') settings();
     else if (current === 'track') trackMenu();
     else if (current === 'movement') {
-      root.append(heading('Exercise and rest', '', routeButton('All logs', 'track')));
+      root.append(heading('Exercise and rest', '', el('div', { class: 'actions' },
+        routeButton('Log a walk', 'movement?activity', { onClick: showActivityLog }), routeButton('All logs', 'track'))));
       renderPrenatalExercise(ctx, homeDate);
       movement();
     } else {
@@ -673,12 +731,16 @@ function checkReminders() {
 
 window.addEventListener('hashchange', () => {
   if (location.hash === '#main') return;
+  if (page() !== 'movement') editingActivityId = undefined;
   render();
   root.focus({ preventScroll: true });
+  scrollPane.scrollTop = 0;
   window.scrollTo(0, 0);
+  if (location.hash === '#movement?activity') showActivityLog();
 });
 document.querySelector('.skip-link').addEventListener('click', event => {
   event.preventDefault();
+  scrollPane.scrollTop = 0;
   root.focus();
 });
 window.setInterval(checkReminders, 30_000);

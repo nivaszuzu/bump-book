@@ -540,7 +540,11 @@ function addBagItems(ctx) {
 }
 
 function radicalePanel(ctx) {
-  if (!radicaleAvailable(ctx, 'event') && !radicaleAvailable(ctx, 'task')) return null;
+  if (!radicaleAvailable(ctx, 'event') && !radicaleAvailable(ctx, 'task')) {
+    return ctx.server ? card('Radicale calendar',
+      el('p', { class: 'muted' }, 'Connect a calendar or task list from Bump Book to sync reminders.'),
+      el('a', { class: 'button', href: '#settings' }, 'Connect Radicale in Settings')) : null;
+  }
   const results = el('div', { class: 'stack', role: 'status' });
   const load = button('Read Radicale calendar', async () => {
     load.disabled = true;
@@ -557,7 +561,8 @@ function radicalePanel(ctx) {
       results.replaceChildren(el('p', { class: 'muted' }, error.message || 'Radicale could not load the calendar.'));
     } finally { load.disabled = false; }
   });
-  return card('Radicale calendar', el('p', { class: 'muted' }, 'Read your connected calendar here. Use Send to Radicale on an appointment or reminder to update its calendar copy.'), load, results);
+  return card('Radicale calendar', el('p', { class: 'muted' }, 'Read your connected calendar here. Use Send to Radicale on an appointment or reminder to update its calendar copy.'),
+    el('div', { class: 'actions' }, load, el('a', { class: 'button', href: '#settings' }, 'Radicale settings')), results);
 }
 
 function planPanel(ctx, { remindersOnly = false } = {}) {

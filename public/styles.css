@@ -175,15 +175,19 @@ progress::-moz-progress-bar { background: var(--brand); border-radius: 99px; }
   .pregnancy-guide-grid { grid-template-columns: 1fr; }
 }
 
-@media (max-width: 705px) {
+@media screen and (max-width: 705px) {
+  html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+  body { min-height: 0; }
+  /* Keep navigation in the app shell so the scrolling pane cannot move it. */
+  #app { position: relative; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100vh; height: 100dvh; overflow: hidden; }
   .topbar-inner { min-height: 62px; padding-block: .5rem; }
   .top-mode, .sidebar { display: none; }
-  .layout { display: block; min-height: calc(100vh - 62px); }
-  main { padding: 1.15rem 1rem calc(6rem + env(safe-area-inset-bottom)); gap: 1rem; }
-  .mobile-nav { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .12rem; padding: .3rem .32rem max(.35rem, env(safe-area-inset-bottom)); position: fixed; z-index: 5; bottom: 0; inset-inline: 0; border-top: 1px solid var(--border); background: #fff; }
+  .layout { display: block; min-height: 0; min-width: 0; width: 100%; margin: 0; overflow-y: auto; overscroll-behavior-y: contain; }
+  main { padding: 1.15rem 1rem 1.35rem; gap: 1rem; }
+  .mobile-nav { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .12rem; padding: .3rem max(.32rem, env(safe-area-inset-right)) calc(.35rem + env(safe-area-inset-bottom)) max(.32rem, env(safe-area-inset-left)); border-top: 1px solid var(--border); background: #fff; }
   .mobile-nav .nav-link { flex-direction: column; justify-content: center; min-height: 52px; gap: .22rem; padding: .24rem .06rem; font-size: .77rem; white-space: nowrap; }
   .mobile-nav .nav-icon { flex-basis: auto; width: auto; font-size: 1.18rem; }
-  .toast { bottom: calc(4.4rem + env(safe-area-inset-bottom)); }
+  .toast { position: absolute; bottom: calc(4.4rem + env(safe-area-inset-bottom)); }
   .dashboard-columns, .track-grid { grid-template-columns: 1fr; }
   .hero-medallion { margin: 0; }
 }

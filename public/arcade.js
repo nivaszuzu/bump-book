@@ -1,4 +1,5 @@
-import { button, card, dateKey, el, empty, select, uid } from './ui.js';
+import { button, card, dateKey, el, empty, field, input, select, uid } from './ui.js';
+import { arcadeGames, arcadeGameView, arcadeTypes } from './arcade-games.js';
 
 const groups = {
   'Little dates': [
@@ -116,93 +117,106 @@ const groups = {
 export const qualityIdeas = Object.entries(groups).flatMap(([category, items], groupIndex) =>
   items.map((text, index) => ({ id: `idea-${groupIndex + 1}-${index + 1}`, category, text })));
 
-function shuffle(items) {
-  const result = [...items];
-  for (let index = result.length - 1; index > 0; index--) {
-    const other = Math.floor(Math.random() * (index + 1));
-    [result[index], result[other]] = [result[other], result[index]];
-  }
-  return result;
-}
-
-function matching() {
-  const symbols = [['🌸', 'Flower'], ['🌙', 'Moon'], ['🧸', 'Teddy'], ['🌈', 'Rainbow'], ['⭐', 'Star'], ['🍓', 'Strawberry']];
-  let deck = [];
-  let open = [];
-  let matched = new Set();
-  let moves = 0;
-  const board = el('div', { class: 'match-board', 'aria-label': 'Memory match cards' });
-  const score = el('p', { class: 'muted', 'aria-live': 'polite' });
-  function draw() {
-    const focus = Array.from(board.children).indexOf(document.activeElement);
-    score.textContent = matched.size === deck.length ? `All pairs found in ${moves} moves!` : `${matched.size / 2} of 6 pairs · ${moves} moves`;
-    board.replaceChildren(...deck.map(([glyph, name], index) => {
-      const visible = open.includes(index) || matched.has(index);
-      return button(visible ? glyph : '?', () => reveal(index), {
-        class: `match-tile${visible ? ' flipped' : ''}`,
-        'aria-label': visible ? name : `Hidden card ${index + 1}`,
-        'aria-pressed': visible,
-      });
-    }));
-    if (focus >= 0) board.children[focus]?.focus();
-  }
-  function reveal(index) {
-    if (matched.has(index) || open.includes(index)) return;
-    if (open.length === 2) open = [];
-    open.push(index);
-    if (open.length === 2) {
-      moves++;
-      if (deck[open[0]] === deck[open[1]]) {
-        for (const position of open) matched.add(position);
-        open = [];
-      }
-    }
-    draw();
-  }
-  function start() {
-    deck = shuffle([...symbols, ...symbols]);
-    open = [];
-    matched = new Set();
-    moves = 0;
-    draw();
-  }
-  start();
-  return card('Match the pairs', score, board, button('New game', start));
-}
-
-function couples() {
-  const questions = [
-    ['Your movie-night pick', 'Comedy', 'Mystery'], ['A relaxed date', 'Sunset walk', 'Picnic at home'],
-    ['A keepsake you would make first', 'Photo album', 'Letters'], ['Your ideal playlist', 'Old favourites', 'New discoveries'],
-    ['A weekend plan', 'Bookshop visit', 'Tabletop game'], ['An afternoon snack', 'Savoury bites', 'Fruit and yoghurt'],
-    ['A bedtime story', 'A family favourite', 'A story you invent'], ['A small celebration', 'Make a meal', 'Spend time outside'],
-  ];
-  let question = 0;
-  let first = null;
-  let revealed = false;
-  const slot = el('div', { class: 'stack' });
-  function draw() {
-    const [prompt, ...answers] = questions[question];
-    slot.replaceChildren(el('strong', {}, prompt),
-      el('p', { class: 'muted', 'aria-live': 'polite' }, revealed ? revealed : first === null ? 'Player 1, choose in secret.' : 'Pass the phone to Player 2. Guess Player 1’s answer.'),
-      revealed ? button('Next question', () => {
-        question = (question + 1) % questions.length;
-        first = null;
-        revealed = false;
-        draw();
-      }) : el('div', { class: 'actions' }, answers.map(answer => button(answer, () => {
-        if (first === null) first = answer;
-        else revealed = answer === first ? `You matched! You both chose ${answer.toLowerCase()}.` : `Player 1 chose ${first.toLowerCase()}. Tell each other why.`;
-        draw();
-      }, { class: 'primary' }))));
-  }
-  draw();
-  return card('Guess my pick', slot);
-}
-
 let arcadeTab = 'games';
+let arcadeMode = 'solo';
+let gameSelection = arcadeGames[0];
+let gameSearch = '';
+let gameType = 'all';
+let catalogueMode = 'all';
+let cataloguePage = 0;
 let ideaFilter = 'All ideas';
 let pickedIdea;
+
+function games() {
+  const pageSize = 10;
+  const game = el('div', { class: 'arcade-current stack', 'aria-label': 'Selected game' });
+  const playing = select('playMode', [], arcadeMode);
+  const search = input('gameSearch', 'search', gameSearch, { placeholder: 'Try fruit, memory, or word' });
+  const type = select('gameType', [['all', 'All game types'], ...arcadeTypes.map(({ id, title }) => [id, title])], gameType);
+  const modes = select('catalogueMode', [['all', 'All play styles'], ['solo', 'Playable alone'], ['together', 'Playable together']], catalogueMode);
+  const list = el('div', { class: 'arcade-game-list stack compact' });
+  const count = el('p', { class: 'muted', role: 'status' });
+  const prev = button('Previous', () => { cataloguePage--; drawCatalogue(); });
+  const next = button('Next', () => { cataloguePage++; drawCatalogue(); });
+  const pageLabel = el('span', { class: 'muted' });
+
+  function matchingGames() {
+    const query = gameSearch.trim().toLowerCase();
+    return arcadeGames.filter(item => (gameType === 'all' || gameType === item.type.id) &&
+      (catalogueMode === 'all' || item.type.modes.includes(catalogueMode)) &&
+      (!query || `${item.title} ${item.type.id} ${item.type.title} ${item.type.description}`.toLowerCase().includes(query)));
+  }
+
+  function drawGame(focus = false) {
+    const modeLabel = { solo: 'Solo', together: 'Together on this phone' };
+    playing.replaceChildren(...gameSelection.type.modes.map(mode => el('option', { value: mode }, modeLabel[mode])));
+    if (!gameSelection.type.modes.includes(arcadeMode)) arcadeMode = gameSelection.type.modes[0];
+    playing.value = arcadeMode;
+    const board = arcadeGameView(gameSelection, arcadeMode);
+    game.replaceChildren(board);
+    if (focus) {
+      const title = board.querySelector('h2');
+      title.tabIndex = -1;
+      title.focus({ preventScroll: true });
+      title.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function choose(item) {
+    gameSelection = item;
+    if (catalogueMode !== 'all' && item.type.modes.includes(catalogueMode)) arcadeMode = catalogueMode;
+    drawGame(true);
+    drawCatalogue();
+  }
+
+  function drawCatalogue() {
+    const matches = matchingGames();
+    const pageCount = Math.max(1, Math.ceil(matches.length / pageSize));
+    cataloguePage = Math.max(0, Math.min(cataloguePage, pageCount - 1));
+    const start = cataloguePage * pageSize;
+    count.textContent = matches.length ? `Showing ${start + 1}–${Math.min(start + pageSize, matches.length)} of ${matches.length} challenges` : 'No games match these filters.';
+    list.replaceChildren(...matches.slice(start, start + pageSize).map(item => {
+      const supported = item.type.modes.length === 1 ? 'Together' : 'Solo or together';
+      return el('div', { class: 'arcade-game-row record' }, el('div', { class: 'stack compact' },
+        el('strong', {}, item.title), el('span', { class: 'muted' }, `${item.type.title} · ${supported}`)),
+      button(item.id === gameSelection.id ? 'Restart' : 'Play', () => choose(item), {
+        'aria-label': `${item.id === gameSelection.id ? 'Restart' : 'Play'} ${item.type.title}, ${item.title}`,
+      }));
+    }));
+    prev.disabled = cataloguePage === 0;
+    next.disabled = cataloguePage >= pageCount - 1;
+    pageLabel.textContent = matches.length > pageSize ? `${cataloguePage + 1} of ${pageCount}` : '';
+  }
+
+  function changeFilters() {
+    gameSearch = search.value;
+    gameType = type.value;
+    catalogueMode = modes.value;
+    cataloguePage = 0;
+    drawCatalogue();
+  }
+
+  playing.addEventListener('change', () => { arcadeMode = playing.value; drawGame(); });
+  search.addEventListener('input', changeFilters);
+  type.addEventListener('change', changeFilters);
+  modes.addEventListener('change', changeFilters);
+  const random = button('Surprise me', () => {
+    const options = matchingGames().filter(item => item !== gameSelection);
+    if (options.length) choose(options[Math.floor(Math.random() * options.length)]);
+  });
+  drawGame();
+  drawCatalogue();
+
+  return el('div', { class: 'stack arcade-games' },
+    el('div', { class: 'card stack arcade-catalogue' },
+      el('h2', {}, '100 arcade challenges'),
+      el('p', { class: 'muted' }, 'Pick a challenge across 10 game types. Play alone or share this phone.'),
+      el('div', { class: 'form-grid' }, field('Search games', search), field('Game type', type), field('Find games for', modes),
+        field('Play selected game', playing)),
+      el('div', { class: 'actions' }, random)),
+    game,
+    card('Choose another game', count, list, el('div', { class: 'actions arcade-pagination' }, prev, pageLabel, next)));
+}
 
 function ideas(ctx) {
   const flags = new Map(ctx.state.records.filter(row => row.kind === 'quality-idea').map(row => [row.ideaId, row]));
@@ -247,5 +261,5 @@ export function renderArcade(ctx) {
   ctx.root.append(el('div', { class: 'segmented', 'aria-label': 'Arcade sections' }, [
     ['games', 'Mini-Arcade'], ['ideas', '100 Quality-Time Ideas'],
   ].map(([id, label]) => button(label, () => { arcadeTab = id; ctx.rerender(); }, { class: arcadeTab === id ? 'active' : '', 'aria-pressed': arcadeTab === id }))),
-  arcadeTab === 'games' ? el('div', { class: 'dashboard-columns' }, matching(), couples()) : ideas(ctx));
+  arcadeTab === 'games' ? games() : ideas(ctx));
 }

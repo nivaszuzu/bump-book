@@ -1,5 +1,6 @@
 import { el, button, field, input, textarea, select, card, empty, dateKey, uid, formatDate } from './ui.js';
 import { dateOrdinal, gestation } from './model.js';
+import { dailyTrend } from './trend.js';
 
 const moodOptions = ['Okay', 'Happy', 'Calm', 'Tired', 'Anxious', 'Low', 'Mixed'];
 const nutrientFields = [
@@ -425,8 +426,66 @@ function contractionPanel(ctx) {
   }));
 }
 
+function incrementDay(values, date, amount = 1) {
+  values.set(date, (values.get(date) ?? 0) + amount);
+}
+
+function loggedDay(timestamp, fallback) {
+  return validTime(timestamp) ? dateKey(new Date(timestamp)) : fallback;
+}
+
+function meanValues(totals, counts) {
+  return new Map([...totals].map(([date, sum]) => [date, sum / counts.get(date)]));
+}
+
+function elapsedMs(start, end) {
+  if (!validTime(start) || !validTime(end)) return null;
+  const duration = new Date(end).getTime() - new Date(start).getTime();
+  return duration > 0 ? duration : null;
+}
+
+function movementTrend(ctx) {
+  const values = new Map();
+  for (const session of recordsOf(ctx, 'kick-session')) {
+    incrementDay(values, loggedDay(session.startedAt, session.date), 0);
+    for (const timestamp of session.events) incrementDay(values, loggedDay(timestamp));
+  }
+  return dailyTrend({ title: 'Baby movement trend', series: [{ label: 'Movements logged', values }],
+    hint: 'Movements are grouped by day across sessions. Dates without a log are left blank.' });
+}
+
+function contractionTrend(ctx) {
+  const counts = new Map(), durations = new Map(), timed = new Map(), spacing = new Map(), spaced = new Map();
+  for (const session of recordsOf(ctx, 'contraction-session')) {
+    incrementDay(counts, loggedDay(session.startedAt, session.date), 0);
+    let previous;
+    for (const event of [...session.events].sort((a, b) => a.startedAt.localeCompare(b.startedAt))) {
+      const date = loggedDay(event.startedAt);
+      incrementDay(counts, date);
+      const duration = elapsedMs(event.startedAt, event.endedAt);
+      if (duration !== null) {
+        incrementDay(durations, date, duration / 1000);
+        incrementDay(timed, date);
+      }
+      const interval = elapsedMs(previous, event.startedAt);
+      if (interval !== null) {
+        incrementDay(spacing, date, interval / 60_000);
+        incrementDay(spaced, date);
+      }
+      previous = event.startedAt;
+    }
+  }
+  return dailyTrend({ title: 'Contraction trend',
+    hint: 'Duration uses completed contractions. Spacing is measured from one start to the next within a session.',
+    views: [
+      { label: 'Daily count', series: [{ label: 'Contractions logged', values: counts }] },
+      { label: 'Average duration', unit: 'sec', series: [{ label: 'Average duration', values: meanValues(durations, timed) }] },
+      { label: 'Average spacing', unit: 'min', series: [{ label: 'Average start-to-start spacing', values: meanValues(spacing, spaced) }] },
+    ] });
+}
+
 function renderKicks(ctx) {
-  return el('div', { className: 'cards' }, kickPanel(ctx), contractionPanel(ctx));
+  return el('div', { className: 'cards' }, kickPanel(ctx), contractionPanel(ctx), movementTrend(ctx), contractionTrend(ctx));
 }
 
 const mealOptions = ['Breakfast', 'Lunch', 'Dinner', 'Snack', 'Other'];
@@ -553,7 +612,8 @@ function planPanel(ctx, date) {
     } finally { refresh.disabled = false; }
   }
   if (settingsAvailable) queueMicrotask(syncPlan);
-  else status.textContent = ctx.server ? 'Configure Mealie on your server to import its meal plan.' : 'Mealie imports are available on a configured private Bump Book server.';
+  else if (ctx.server) status.append('Connect Mealie in ', el('a', { href: '#settings' }, 'Settings → Server integrations'), ' to import its meal plan.');
+  else status.textContent = 'Mealie imports are available in the self-hosted Bump Book app.';
   return card('Daily meal plan', field('Date', day), settingsAvailable ? refresh : null, status,
     ...imported.map((record) => recordRow(record, record.name, mealDetails(record))),
     imported.length ? el('p', { className: 'muted' }, 'Totals start with one personal serving per planned meal. Edit servings or fill in nutrition in the meal log below.') : null);
@@ -594,8 +654,8 @@ function shoppingPanel(ctx) {
 function mealieImport(ctx) {
   if (!ctx.integrations?.mealie) {
     return el('p', { className: 'muted' }, ctx.server
-      ? 'Configure Mealie on your server to import shopping lists.'
-      : 'A private Bump Book server with Mealie configured can import shopping lists.');
+      ? ['Connect Mealie in ', el('a', { href: '#settings' }, 'Settings → Server integrations'), ' to import shopping lists.']
+      : 'Mealie shopping list imports are available in the self-hosted Bump Book app.');
   }
   const results = el('div', { className: 'stack', 'aria-live': 'polite' });
   const status = (text) => results.replaceChildren(el('p', { className: 'muted' }, text));
@@ -875,23 +935,94 @@ function newbornSummary(ctx) {
       el('span', { className: 'pill' }, `${format.format(sleepMs / 3600000)} hours of sleep`)));
 }
 
+function babyFeedingTrend(ctx) {
+  const counts = new Map(), amounts = new Map(), minutes = new Map();
+  for (const feed of recordsOf(ctx, 'baby-feed')) {
+    if (!validTime(feed.endedAt)) continue;
+    const date = loggedDay(feed.startedAt, feed.date);
+    incrementDay(counts, date);
+    if (Number.isFinite(feed.amountMl) && feed.amountMl >= 0) incrementDay(amounts, date, feed.amountMl);
+    const duration = elapsedMs(feed.startedAt, feed.endedAt);
+    if (duration !== null) incrementDay(minutes, date, duration / 60_000);
+  }
+  return dailyTrend({ title: 'Feeding trend',
+    hint: 'Completed feeds are grouped by start date. Milk volume and duration use the values you logged.',
+    views: [
+      { label: 'Daily feeds', series: [{ label: 'Feeds logged', values: counts }] },
+      { label: 'Milk volume', unit: 'mL', series: [{ label: 'Milk volume logged', values: amounts }] },
+      { label: 'Feeding time', unit: 'min', series: [{ label: 'Feeding time logged', values: minutes }] },
+    ] });
+}
+
+function babyDiaperTrend(ctx) {
+  const totals = new Map(), wet = new Map(), dirty = new Map();
+  for (const entry of recordsOf(ctx, 'baby-diaper')) {
+    incrementDay(totals, entry.date);
+    incrementDay(wet, entry.date, Number(entry.type === 'Wet' || entry.type === 'Both'));
+    incrementDay(dirty, entry.date, Number(entry.type === 'Dirty' || entry.type === 'Both'));
+  }
+  return dailyTrend({ title: 'Diaper trend', hint: 'A diaper marked Both counts once in Total and once in each of Wet and Dirty.',
+    series: [{ label: 'Total', values: totals }, { label: 'Wet', values: wet }, { label: 'Dirty', values: dirty }] });
+}
+
+function babySleepTrend(ctx) {
+  const intervals = recordsOf(ctx, 'baby-sleep').flatMap(record => {
+    const elapsed = elapsedMs(record.startedAt, record.endedAt);
+    if (elapsed === null || elapsed > 7 * 86_400_000) return [];
+    return [[new Date(record.startedAt).getTime(), new Date(record.endedAt).getTime()]];
+  }).sort((a, b) => a[0] - b[0]);
+  const merged = [];
+  for (const [start, end] of intervals) {
+    const previous = merged.at(-1);
+    if (previous && start <= previous[1]) previous[1] = Math.max(previous[1], end);
+    else merged.push([start, end]);
+  }
+  const values = new Map();
+  for (const [start, end] of merged) {
+    let cursor = start;
+    while (cursor < end) {
+      const time = new Date(cursor);
+      const date = dateKey(time);
+      const sliceEnd = Math.min(end, time.setHours(24, 0, 0, 0));
+      if (!(sliceEnd > cursor)) break;
+      incrementDay(values, date, (sliceEnd - cursor) / 3_600_000);
+      cursor = sliceEnd;
+    }
+  }
+  return dailyTrend({ title: 'Sleep trend', unit: 'hr', series: [{ label: 'Sleep logged', values }],
+    hint: 'Completed sleep is split at midnight. Overlaps count once. Entries longer than seven days stay in the log.' });
+}
+
 function babyGrowthTrend(ctx) {
   const readings = recordsOf(ctx, 'baby-growth');
-  if (!readings.length) return null;
-  const measures = [
-    ['weight', 'Weight', 'kg'], ['length', 'Length', 'cm'], ['head', 'Head circumference', 'cm'],
-  ];
-  return card('Recent growth',
-    measures.map(([key, title, unit]) => {
-      const values = readings.filter(record => Number.isFinite(record[key]) && record[key] > 0).slice(0, 6).reverse();
-      if (!values.length) return null;
-      const max = Math.max(...values.map(record => record[key]));
-      return el('div', { className: 'stack compact' }, el('h3', {}, title), values.map(record =>
-        el('div', { className: 'growth-row' },
-          el('time', { datetime: record.date }, formatDate(record.date, { month: 'short', day: 'numeric' })),
-          el('meter', { min: 0, max, value: record[key], 'aria-label': `${title} on ${formatDate(record.date)}` }),
-          el('span', {}, `${record[key]} ${unit}`))));
-    }));
+  const views = [['weight', 'Weight', 'kg'], ['length', 'Length', 'cm'], ['head', 'Head circumference', 'cm']]
+    .map(([key, label, unit]) => {
+      const values = new Map();
+      for (const record of readings) {
+        if (Number.isFinite(record[key]) && record[key] > 0 && !values.has(record.date)) values.set(record.date, record[key]);
+      }
+      return { label, unit, series: [{ label, values }], connectRecorded: true, fitted: true };
+    });
+  return dailyTrend({ title: 'Growth trend', range: 'all', views,
+    hint: 'The latest reading per day is shown. Lines connect measurements across the dates you entered.' });
+}
+
+function babyMilestoneTrend(ctx) {
+  const values = new Map();
+  for (const record of recordsOf(ctx, 'baby-milestone')) incrementDay(values, record.date);
+  return dailyTrend({ title: 'Milestone trend', range: 'all', series: [{ label: 'Milestones logged', values }] });
+}
+
+function babyImmunizationTrend(ctx) {
+  const given = new Map(), upcoming = new Map();
+  for (const entry of recordsOf(ctx, 'baby-immunization')) {
+    if (entry.status !== 'Given' && entry.status !== 'Upcoming') continue;
+    incrementDay(given, entry.date, Number(entry.status === 'Given'));
+    incrementDay(upcoming, entry.date, Number(entry.status === 'Upcoming'));
+  }
+  return dailyTrend({ title: 'Immunization trend', range: 'all',
+    series: [{ label: 'Given', values: given }, { label: 'Upcoming', values: upcoming }],
+    hint: 'Choose All dates to include upcoming entries.' });
 }
 
 function renderBaby(ctx) {
@@ -950,8 +1081,9 @@ function renderBaby(ctx) {
       field('Status', choice('status', ['Given', 'Upcoming'], record.status, { required: true })), field('Notes', note('notes', record.notes))],
     label: (record) => record.name, details: (record) => [record.dose, record.status],
   });
-  return el('div', { className: 'cards' }, newbornSummary(ctx), babyTimerPanel(ctx), feed, diaper, sleep, growth,
-    babyGrowthTrend(ctx), milestone, immunizations);
+  return el('div', { className: 'cards' }, newbornSummary(ctx), babyTimerPanel(ctx), feed, babyFeedingTrend(ctx),
+    diaper, babyDiaperTrend(ctx), sleep, babySleepTrend(ctx), growth, babyGrowthTrend(ctx),
+    milestone, babyMilestoneTrend(ctx), immunizations, babyImmunizationTrend(ctx));
 }
 
 const pages = { checkin: renderCheckin, supplements: renderSupplements, kicks: renderKicks, food: renderFood, baby: renderBaby };

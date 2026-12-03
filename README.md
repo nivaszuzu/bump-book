@@ -3,11 +3,11 @@
 One mobile-friendly journal for pregnancy, planning, and newborn care.
 
 - **Today** shows the pregnancy week, growth stage, nutrition notes, and care guidance for the date you select. Switch the profile to postpartum to see a newborn summary.
-- **Track** has a one-tap kick counter, contraction sessions, editable tablet schedules and dose logs, dated meal plans, personal nutrient targets, and trimester-based exercise ideas with illustrations and timers.
+- **Track** has a one-tap kick counter, contraction sessions, a daily walking log, and charts for all three. It also includes tablet schedules, meal plans, nutrient targets, and a five-movement prenatal routine with timers and demonstrations.
 - **Memories** keeps photos, milestones, letters, and birth records. Choose which of your photos, stories, and events go in the A4 gift book.
 - **Care** brings together appointments, reminders, keepsake letters, and a weekly weight chart. The chart reports recorded changes in kilograms between consecutive pregnancy weeks.
-- **Arcade** includes two games and 100 ideas to try together.
-- **Baby** records feeds, diapers, sleep, growth, milestones, and immunizations. Start or stop feed and sleep timers from the tracker.
+- **Arcade** includes 100 playable challenges across 10 game types, with solo and couples options, plus 100 ideas to try together.
+- **Baby** records feeds, diapers, sleep, growth, milestones, and immunizations, with a trend chart for each. Start or stop feed and sleep timers from the tracker.
 
 ## Run with Docker
 
