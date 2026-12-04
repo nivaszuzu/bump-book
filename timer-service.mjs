@@ -99,8 +99,11 @@ function validateState(state, RequestError) {
     if (!isObject(timer) || typeof timer.id !== 'string' || typeof timer.label !== 'string' || timer.label.length > 100
       || !modes.includes(timer.mode) || !statuses.includes(timer.status) || (timer.source !== null && !sources.includes(timer.source))
       || !isNumber(timer.elapsedMs) || !numberOrNull(timer.startedAt) || (isMoving(timer) && timer.startedAt === null)
+      || (timer.firstStartedAt !== undefined && !isNumber(timer.firstStartedAt))
       || !numberOrNull(timer.durationMs) || !numberOrNull(timer.dueAt) || !numberOrNull(timer.remindAfterMinutes)
       || !isNumber(timer.updatedAt) || typeof timer.sent !== 'boolean') throw new Error('Invalid shared timer entry.');
+    // Older timers tracked only the current interval and accumulated running time.
+    timer.firstStartedAt ??= Math.max(0, (timer.startedAt ?? timer.updatedAt) - timer.elapsedMs);
   }
   for (const row of state.journalNotices) {
     if (!isObject(row) || typeof row.key !== 'string' || !/^[a-f0-9]{64}$/.test(row.key) || !isNumber(row.at)) {
@@ -172,7 +175,7 @@ function createStorage(dataDir, RequestError) {
   return { read, write };
 }
 
-function publicTimer({ sent, ...timer }, now) {
+function publicTimer({ sent, firstStartedAt, ...timer }, now) {
   return { ...timer, elapsedMs: elapsedAt(timer, now) };
 }
 
@@ -206,13 +209,35 @@ function newTimer(input, now, RequestError) {
   const names = { stopwatch: 'Stopwatch', countdown: 'Countdown', reminder: 'Reminder' };
   return {
     id: randomUUID(), label: label.trim() || names[mode], mode, source, status: mode === 'reminder' ? 'scheduled' : 'running',
-    elapsedMs: 0, startedAt: now, durationMs, dueAt: durationMs === null ? null : now + durationMs,
+    elapsedMs: 0, startedAt: now, firstStartedAt: now, durationMs, dueAt: durationMs === null ? null : now + durationMs,
     remindAfterMinutes, updatedAt: now, sent: false,
   };
 }
 
 function noticeKey(id, startedAt) {
   return createHash('sha256').update(JSON.stringify([id, startedAt])).digest('hex');
+}
+
+function clockLabel(milliseconds) {
+  const seconds = Math.floor(Math.max(0, milliseconds) / second);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor(seconds / 60) % 60;
+  const remainder = String(seconds % 60).padStart(2, '0');
+  return hours ? `${hours}:${String(minutes).padStart(2, '0')}:${remainder}` : `${minutes}:${remainder}`;
+}
+
+function timerNotice(timer, now) {
+  if (timer.mode === 'reminder') {
+    return { tag: timer.id, title: 'Bump Book · Reminder due', body: timer.label };
+  }
+  if (timer.mode === 'countdown') {
+    return { tag: timer.id, title: 'Bump Book · Countdown finished', body: `${timer.label} · ${clockLabel(timer.durationMs)} complete.` };
+  }
+  const status = timer.status === 'paused' ? 'Paused' : 'Running';
+  return {
+    tag: timer.id, title: 'Bump Book · Stopwatch still open',
+    body: `${timer.label} · ${clockLabel(elapsedAt(timer, now))} elapsed · ${status}. Tap to open Timers.`,
+  };
 }
 
 export async function createSharedTimers(dataDir, RequestError, options = {}) {
@@ -263,19 +288,21 @@ export async function createSharedTimers(dataDir, RequestError, options = {}) {
   function collectNotices(next, now) {
     const jobs = [];
     for (const timer of next.timers) {
-      if (!isMoving(timer) || timer.sent) continue;
+      if (!isActive(timer) || timer.sent) continue;
       if (timer.mode === 'stopwatch') {
-        if (timer.remindAfterMinutes === null || elapsedAt(timer, now) < timer.remindAfterMinutes * minute) continue;
+        const checkInMs = timer.remindAfterMinutes === null ? null : timer.remindAfterMinutes * minute;
+        if (checkInMs === null || (!timer.source && !isMoving(timer))) continue;
+        const openMs = timer.source ? now - timer.firstStartedAt : elapsedAt(timer, now);
+        if (openMs < checkInMs) continue;
       } else {
-        if (timer.dueAt > now) continue;
+        if (!isMoving(timer) || timer.dueAt > now) continue;
         timer.status = 'finished';
         timer.elapsedMs = timer.durationMs;
         timer.startedAt = null;
         timer.updatedAt = now;
       }
       timer.sent = true;
-      if (timer.dueAt === null || timer.dueAt > now - day) jobs.push(timer.id);
-      else jobs.push(null);
+      jobs.push(timer.dueAt === null || timer.dueAt > now - day ? timerNotice(timer, now) : null);
     }
     const known = new Set(next.journalNotices.map(row => row.key));
     let journal = [];
@@ -283,7 +310,7 @@ export async function createSharedTimers(dataDir, RequestError, options = {}) {
       const rows = getJournalTimers();
       if (Array.isArray(rows)) journal = rows;
     } catch { /* the next check can retry the journal */ }
-    let legacyTag;
+    const overdueJournal = [];
     for (const row of journal) {
       if (!isObject(row) || typeof row.id !== 'string' || row.id.length > 200) continue;
       const started = typeof row.startedAt === 'number' ? row.startedAt : Date.parse(row.startedAt);
@@ -295,9 +322,18 @@ export async function createSharedTimers(dataDir, RequestError, options = {}) {
       known.add(key);
       if (next.journalNotices.length >= maxJournalNotices) break;
       next.journalNotices.push({ key, at: now });
-      legacyTag ??= key.slice(0, 32);
+      const label = typeof row.label === 'string' && row.label.trim() ? row.label.trim().slice(0, 100) : 'Tracking session';
+      overdueJournal.push({ key, text: `${label} · ${clockLabel(now - started)} elapsed` });
     }
-    if (legacyTag) jobs.push(legacyTag);
+    if (overdueJournal.length) {
+      const [first] = overdueJournal;
+      const more = overdueJournal.length - 1;
+      const note = more ? ` and ${more} more ${more === 1 ? 'session' : 'sessions'}` : '';
+      jobs.push({
+        tag: first.key.slice(0, 32), title: 'Bump Book · Tracking session still open',
+        body: `${first.text}${note}. Tap to open Timers.`,
+      });
+    }
     // Keep notice records for active journal entries, even for a timer left running for weeks.
     if (next.journalNotices.length > 500) {
       const active = new Set(journal.filter(isObject).map(row => noticeKey(row.id, typeof row.startedAt === 'number' ? row.startedAt : Date.parse(row.startedAt))));
@@ -318,8 +354,9 @@ export async function createSharedTimers(dataDir, RequestError, options = {}) {
         || next.journalNotices.length !== noticesBefore;
       return { changed, result: jobs.filter(Boolean) };
     }, true);
-    for (const tag of result) {
-      const payload = JSON.stringify({ title: 'Bump Book', body: 'Open Bump Book to check your shared timers.', tag, route: '#timers' });
+    for (const notice of result) {
+      const { tag } = notice;
+      const payload = JSON.stringify({ ...notice, route: '#timers' });
       const removed = new Set();
       await Promise.all(state.subscriptions.map(async subscription => {
         try {

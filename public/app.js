@@ -8,7 +8,7 @@ import { renderPrenatalExercise } from './prenatal.js';
 import { renderArcade } from './arcade.js';
 import { isWalk, renderWalking } from './walking.js';
 import { renderImmichSettings } from './immich.js';
-import { createTimerController, phoneNotifications, renderTimers } from './timers.js';
+import { createTimerController, inlineTimerTools, phoneNotifications, renderTimers } from './timers.js';
 
 const root = document.querySelector('#main');
 const scrollPane = root.closest('.layout');
@@ -348,7 +348,7 @@ function showActivityLog() {
   document.querySelector('#activity-log')?.scrollIntoView({ block: 'start' });
 }
 
-function movement() {
+function movement(ctx) {
   const records = state.records.filter(item => item.kind === 'activity' && !isWalk(item)).sort((a, b) =>
     b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''));
   const edited = records.find(item => item.id === editingActivityId);
@@ -357,8 +357,8 @@ function movement() {
   const minutes = input('minutes', 'number', edited?.minutes ?? '', { min: 1, max: 1440, required: true });
   const clock = el('output', { class: 'pill', 'aria-label': 'Elapsed time' });
   const elapsed = () => activityElapsed + (activityStarted ? Date.now() - activityStarted : 0);
-  const shared = timers.link('activity', 'Activity stopwatch', () => {
-    activityElapsed = elapsed();
+  const shared = timers.link('activity', 'Activity stopwatch', timer => {
+    activityElapsed = Math.min(elapsed(), timer.elapsedMs);
     activityStarted = 0;
     toggle.textContent = 'Start timer';
     updateClock();
@@ -423,7 +423,7 @@ function movement() {
         activityStarted = 0;
         toggle.textContent = 'Start timer';
         updateClock();
-      })), form);
+      })), ctx.timerTools?.('Activity'), form);
   activityLog.id = 'activity-log';
   root.append(activityLog,
     card('Activity history', records.length ? records.map(item =>
@@ -689,7 +689,8 @@ function render() {
   const current = page();
   menu(current);
   const ctx = { root, state, commit, rerender: render, notify, request, server: mode === 'server', integrations,
-    whileVisible: cleanup => cleanups.add(cleanup), go, selectedDate: homeDate, linkTimer: timers.link };
+    whileVisible: cleanup => cleanups.add(cleanup), go, selectedDate: homeDate, linkTimer: timers.link,
+    timerTools: mode === 'server' ? name => inlineTimerTools(timers, name) : undefined };
   if (ctx.server) timers.poll();
   try {
     if (current === 'today') home();
@@ -702,14 +703,12 @@ function render() {
     else if (current === 'track') trackMenu();
     else if (current === 'movement') {
       root.append(heading('Exercise and rest', '', el('div', { class: 'actions' },
-        routeButton('Daily walking', 'walking'), routeButton('All logs', 'track'),
-        ctx.server ? timerShortcut('Exercise') : null)));
+        routeButton('Daily walking', 'walking'), routeButton('All logs', 'track'))));
       renderPrenatalExercise(ctx, homeDate);
-      movement();
+      movement(ctx);
     } else if (current === 'walking') {
       root.append(heading('Daily walking', 'Time your walk and review your distance.', el('div', { class: 'actions' },
-        routeButton('Prenatal exercise', 'movement'), routeButton('All logs', 'track'),
-        ctx.server ? timerShortcut('Walk') : null)));
+        routeButton('Prenatal exercise', 'movement'), routeButton('All logs', 'track'))));
       renderWalking(ctx);
     } else {
       const titles = {
@@ -725,7 +724,7 @@ function render() {
         baby: ['Baby tracker', 'Record feeds, sleep, diapers, measurements, and milestones.'],
       };
       const logPage = ['checkin', 'kicks', 'food', 'supplements'].includes(current);
-      const timerName = { kicks: 'Movement check-in', baby: 'Baby care', supplements: 'Medication reminder', care: 'Care reminder', plan: 'Planning reminder' }[current];
+      const timerName = { supplements: 'Medication reminder', care: 'Care reminder', plan: 'Planning reminder' }[current];
       const panel = el('div', { class: 'stack' });
       root.append(heading(...titles[current], el('div', { class: 'actions' },
         logPage ? routeButton('All logs', 'track') : null,

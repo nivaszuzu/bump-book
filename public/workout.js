@@ -61,7 +61,7 @@ export function renderWorkout(ctx, model, { routine, options, saveCompleted }) {
   const summary = el('summary', {}, 'Workout timer');
   const content = el('div', { class: 'stack' });
   const details = el('details', { class: 'stack', open: model.open }, summary, content);
-  const panel = card('', details);
+  const panel = card('', details, ctx.timerTools?.('Workout'));
   const announce = el('p', { class: 'muted', role: 'status' });
   let redraw = () => {};
   let lastSecond;

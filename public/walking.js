@@ -386,6 +386,7 @@ export function renderWalking(ctx) {
 
   ctx.root.append(card('Walking stopwatch', el('div', { class: 'actions' }, clock, meter), status,
     el('div', { class: 'actions' }, startGps, startTimer, pauseButton, resumeButton, finishButton, discardButton),
+    ctx.timerTools?.('Walk'),
     screenSwitch ? el('label', { class: 'actions' }, screenSwitch, 'Keep screen awake during a walk') : null,
     el('p', { class: 'muted' }, 'GPS estimates distance while this screen is open and the phone is unlocked. Only time and distance enter the journal.')),
   log, ...charts(records), card('Walking history', history));

@@ -450,6 +450,7 @@ function kickPanel(ctx) {
     el('div', { className: 'actions' }, undo, active ? button('End session', () => updateRecord(ctx, active.id, (session) => {
       if (!session.endedAt) session.endedAt = new Date().toISOString();
     })) : null, active ? runningTime(active.startedAt) : null),
+    ctx.timerTools?.('Baby movement'),
     logs.length ? el('details', { open: logs.length <= 8 }, el('summary', {}, 'Today’s recorded times'),
       el('ul', { className: 'tracker-timestamp-list' }, ...logs.map(({ time }) => el('li', {}, timeLabel(time, true))))) : null,
     sessionHistory(ctx, sessions, 'movements', (event) => timeLabel(event, true)));
@@ -497,7 +498,7 @@ function contractionPanel(ctx) {
       }
     }), { className: 'primary' }));
   }
-  return card('Contraction timer', ...ongoing, sessionHistory(ctx, sessions, 'contractions', (event, index, events) => {
+  return card('Contraction timer', ...ongoing, ctx.timerTools?.('Contractions'), sessionHistory(ctx, sessions, 'contractions', (event, index, events) => {
     const interval = index ? ` · Start-to-start ${durationLabel(events[index - 1].startedAt, event.startedAt)}` : '';
     return `${timeLabel(event.startedAt)} · Duration ${durationLabel(event.startedAt, event.endedAt)}${interval}`;
   }));
@@ -1049,12 +1050,14 @@ function babyTimerPanel(ctx) {
         createRecord(draft, kind, { ...data, startedAt: new Date().toISOString() });
       }
     });
+    const timerOptions = ctx.timerTools?.(feeding ? 'Baby feeding' : 'Baby sleep');
     if (!active) {
       if (feeding) {
         items.push(el('div', { className: 'stack' }, el('strong', {}, 'Feed timer'),
-          formNode([feedTypeField({}), feedSideField({})], 'Start feed', start)));
+          formNode([feedTypeField({}), feedSideField({})], 'Start feed', start), timerOptions));
       } else {
-        items.push(el('div', { className: 'stack' }, el('strong', {}, 'Sleep timer'), button('Start sleep', () => start(), { className: 'primary' })));
+        items.push(el('div', { className: 'stack' }, el('strong', {}, 'Sleep timer'),
+          button('Start sleep', () => start(), { className: 'primary' }), timerOptions));
       }
       continue;
     }
@@ -1066,7 +1069,7 @@ function babyTimerPanel(ctx) {
       'End feed', (data) => finish({ ...data, ...numeric(data, ['amountMl']) })) : button('End sleep', () => finish(), { className: 'primary' });
     items.push(el('div', { className: 'stack' },
       el('div', { className: 'toolbar' }, el('strong', {}, `${label} started at ${timeLabel(active.startedAt)}`), runningTime(active.startedAt)),
-      complete, button('Discard timer', () => removeRecord(ctx, active.id, `this ${label.toLowerCase()} timer`), { className: 'danger' })));
+      complete, button('Discard timer', () => removeRecord(ctx, active.id, `this ${label.toLowerCase()} timer`), { className: 'danger' }), timerOptions));
   }
   return card('Newborn timers', ...items);
 }

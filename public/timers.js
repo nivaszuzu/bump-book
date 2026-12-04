@@ -157,6 +157,7 @@ export function phoneNotifications(ctx) {
   const toggle = button('Enable notifications on this phone', act, { class: 'primary', disabled: true });
   const description = card('Phone notifications',
     el('p', { class: 'muted' }, 'Turn on alerts on each phone. Tap an alert to open the shared Timers screen.'),
+    ctx.server ? el('p', { class: 'muted' }, 'Timer names and times can appear on your lock screen.') : null,
     !ctx.server ? el('p', { class: 'muted' }, 'Sign in to your private Bump Book server to use shared alerts.') :
       !supports || (ios && !standalone()) ? el('p', { class: 'muted' }, ios
         ? 'In Safari, tap Share → Add to Home Screen, then open Bump Book from its icon to enable alerts.'
@@ -236,7 +237,7 @@ export function phoneNotifications(ctx) {
   return description;
 }
 
-function timerForm(ctx, timers, suggestedName) {
+function timerForm(timers, suggestedName) {
   const label = input('timerLabel', 'text', suggestedName, { required: true, maxlength: 100, placeholder: 'e.g. Evening walk' });
   const type = select('timerMode', [['stopwatch', 'Stopwatch'], ['countdown', 'Countdown'], ['reminder', 'Scheduled reminder']], 'stopwatch');
   const alert = input('checkMinutes', 'number', 30, { min: 1, max: 1440, step: 1, inputmode: 'numeric' });
@@ -256,7 +257,7 @@ function timerForm(ctx, timers, suggestedName) {
   }
   type.addEventListener('change', updateFields);
   updateFields();
-  return card('New timer or reminder', el('form', { class: 'stack', onSubmit: async event => {
+  return el('form', { class: 'stack', onSubmit: async event => {
     event.preventDefault();
     const body = { label: label.value.trim(), mode: type.value };
     if (!body.label) return label.focus();
@@ -274,10 +275,19 @@ function timerForm(ctx, timers, suggestedName) {
     submit.disabled = true;
     try {
       await timers.modify('/api/timers', body);
-      status.textContent = body.mode === 'reminder' ? 'Reminder scheduled.' : 'Timer started.';
+      status.textContent = body.mode === 'reminder' ? 'Reminder scheduled.' : 'Shared timer started.';
     } catch (error) { status.textContent = error.message; }
     finally { submit.disabled = false; }
-  } }, field('Name', label), field('Mode', type), stopwatchFields, countdownFields, scheduleFields, submit, status));
+  } }, field('Name', label), field('Mode', type), stopwatchFields, countdownFields, scheduleFields, submit, status);
+}
+
+export function inlineTimerTools(timers, name) {
+  return el('details', { class: 'record stack' },
+    el('summary', {}, 'Stopwatch, countdown & reminders'),
+    el('div', { class: 'stack' },
+      el('p', { class: 'muted' }, 'Use these shared timers alongside this log.'),
+      timerForm(timers, name),
+      el('a', { class: 'button', href: '#timers' }, 'View shared timers')));
 }
 
 export function renderTimers(ctx, timers, suggestedName = '') {
@@ -343,5 +353,6 @@ export function renderTimers(ctx, timers, suggestedName = '') {
   }, ctx.whileVisible);
   const ticker = setInterval(paintClocks, 250);
   ctx.whileVisible(() => clearInterval(ticker));
-  ctx.root.append(card('Shared timers and reminders', errorLine, list), timerForm(ctx, timers, suggestedName), phoneNotifications(ctx));
+  ctx.root.append(card('Shared timers and reminders', errorLine, list),
+    card('New timer or reminder', timerForm(timers, suggestedName)), phoneNotifications(ctx));
 }
