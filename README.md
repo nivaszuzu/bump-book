@@ -3,10 +3,10 @@
 One mobile-friendly journal for pregnancy, planning, and newborn care.
 
 - **Today** shows the pregnancy week, growth stage, nutrition notes, and care guidance for the date you select. Switch the profile to postpartum to see a newborn summary.
-- **Track** has a one-tap kick counter, contraction sessions, a daily walking log, and charts for all three. It also includes tablet schedules, meal plans, nutrient targets, and a five-movement prenatal routine with timers and demonstrations.
+- **Track** has a one-tap kick counter, contraction sessions, and a separate daily walking stopwatch with time and distance charts. Prenatal exercise includes guided movements and an adjustable workout queue with countdowns and sound cues.
 - **Memories** keeps photos, milestones, letters, and birth records. Choose which of your photos, stories, and events go in the A4 gift book.
 - **Care** brings together appointments, reminders, keepsake letters, and a weekly weight chart. The chart reports recorded changes in kilograms between consecutive pregnancy weeks.
-- **Arcade** includes 100 playable challenges across 10 game types, with solo and couples options, plus 100 ideas to try together.
+- **Arcade** includes 900 playable challenges with solo and couples options, plus 100 ideas to try together.
 - **Baby** records feeds, diapers, sleep, growth, milestones, and immunizations, with a trend chart for each. Start or stop feed and sleep timers from the tracker.
 
 ## Run with Docker
@@ -33,6 +33,8 @@ For an optional GitHub Pages demo, set **Settings → Pages → Source** to **Gi
 Open `http://SERVER-IP:2549` in your mobile browser and use its **Add to Home Screen** or **Install** action. The browser-only edition can open offline after its first successful visit. The shared journal needs a connection to the server.
 
 Bump Book can show reminder alerts while it is open. Export or sync an appointment or reminder from **Care** for your calendar or task app to handle alerts while Bump Book is closed.
+
+For automatic walking distance, open the app over HTTPS and allow location access when you start a walk with GPS. Keep the app visible during the walk. The journal stores the time and estimated distance, and GPS points are discarded. You can also use the stopwatch without GPS or enter a walk manually. Workout sounds and countdown cues are designed to run with the app open.
 
 ## Connect your TrueNAS Mealie
 

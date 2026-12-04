@@ -1,8 +1,8 @@
-const CACHE = `bloom-shell-v4:${self.registration.scope}`;
+const CACHE = `bloom-shell-v5:${self.registration.scope}`;
 const paths = [
   '', 'index.html', 'styles.css', 'app.js', 'ui.js', 'model.js', 'tracker.js', 'studio.js', 'storage.js',
   'manifest.webmanifest', 'bloom-192.png', 'bloom-512.png',
-  'tracker.css', 'studio.css', 'learn.js', 'prenatal.js', 'arcade.js', 'arcade-games.js', 'arcade.css', 'trend.js',
+  'tracker.css', 'studio.css', 'learn.js', 'prenatal.js', 'workout.js', 'walking.js', 'arcade.js', 'arcade-games.js', 'arcade.css', 'trend.js',
   'exercise-walk.png', 'exercise-breathing.png', 'exercise-seated.png', 'exercise-cat.png', 'exercise-walk-demo.gif',
 ];
 const assetUrls = paths.map(path => new URL(path, self.registration.scope).href);

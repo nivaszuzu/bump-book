@@ -6,6 +6,11 @@
 .arcade-current .arcade-grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); max-width: 19rem; }
 .arcade-current .arcade-grid-4 { max-width: 23rem; }
 .arcade-current .arcade-grid-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.arcade-current .arcade-grid-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .32rem; }
+.arcade-current .arcade-trail .match-tile { font-size: clamp(.95rem, 4vw, 1.55rem); }
+.arcade-current .arcade-trail .match-tile:disabled, .arcade-current .arcade-slide .match-tile:disabled { opacity: .72; }
+.arcade-current .arcade-slide .match-tile { font-variant-numeric: tabular-nums; }
 .arcade-sequence { font-size: clamp(1.1rem, 5.5vw, 1.7rem); font-weight: 700; overflow-wrap: anywhere; }
 .arcade-game-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: .65rem; }
 .arcade-pagination { align-items: center; }
+.arcade-pagination select { width: auto; flex: 1 1 auto; }

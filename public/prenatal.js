@@ -1,6 +1,7 @@
-import { button, card, dateKey, el, field, formatDate, input, select, uid } from './ui.js';
+import { button, card, dateKey, el, field, formatDate, input, uid } from './ui.js';
 import { dateOrdinal, gestation } from './model.js';
 import { shiftDay, trimesterFor } from './learn.js';
+import { newWorkout, renderWorkout } from './workout.js';
 
 const guidance = 'https://www.nhs.uk/pregnancy/keeping-well/exercise/';
 const warningSigns = 'https://www.whittington.nhs.uk/mini-apps/leaflet/?id=73';
@@ -10,6 +11,7 @@ const physio = 'https://www.southtees.nhs.uk/resources/pelvic-tilt-in-sitting/';
 const maternityPhysio = 'https://www.youtube.com/watch?v=Ftj6r2l3ppE';
 const chairGuide = 'https://www.uclh.nhs.uk/patients-and-visitors/patient-information-pages/home-exercises-improve-strength-and-balance-following-hospital-admission';
 const chairStrength = 'https://www.ruh.nhs.uk/patients/patient_information/PHY086_Pregnancy_Strengthening_Exercises.pdf#page=2';
+const ankleGuide = 'https://www.uhd.nhs.uk/uploads/about/docs/our_publications/patient_information_leaflets/physiotherapy/Pregnancy_related_pain_and_posture_March_2020.pdf#page=3';
 
 const exercises = {
   walk: {
@@ -19,6 +21,13 @@ const exercises = {
     steps: ['Choose a flat, comfortable route and supportive shoes.', 'Begin slowly and keep a pace where you can still chat.'],
     benefits: ['Builds a habit of gentle activity.', 'Regular walking can help maintain fitness and support mood.'],
     guide: guidance,
+  },
+  ankles: {
+    name: 'Seated ankle circles', minutes: 4,
+    video: 'https://www.youtube.com/watch?v=lUrl6r3E2uQ', videoSource: 'University Hospitals Plymouth NHS Trust · ankle movement demonstration',
+    steps: ['Sit on a stable chair and lift one foot a little.', 'Trace slow, small circles with the foot in both directions. Put it down, rest, and switch sides when ready.'],
+    benefits: ['Moves the ankles gently before the other exercises.', 'Gives your feet a break from staying in one position.'],
+    guide: ankleGuide,
   },
   seated: {
     name: 'Seated pelvic tilt', photo: 'exercise-seated.png', minutes: 3,
@@ -81,7 +90,7 @@ const extendedMinutes = 18;
 let exerciseDate;
 let homeReference;
 let activeMovement;
-const timers = new Map();
+const workouts = new Map();
 
 function nextMonth(day) {
   const point = new Date(dateOrdinal(day) * 86400000);
@@ -117,7 +126,7 @@ function paceControls(ctx, today) {
           draft.records.push({ id: uid(), kind: 'prenatal-exercise', routineId: startId, date: today });
         }
       })),
-      el('p', { class: 'muted' }, 'Record your start date to unlock an optional longer walk after one month.'));
+      el('p', { class: 'muted' }, 'Record your start date to unlock a routine with longer rests after one month.'));
   }
   if (today < readyOn) {
     return el('p', { class: 'muted' }, `An optional longer plan becomes available on ${formatDate(readyOn)}.`);
@@ -125,42 +134,7 @@ function paceControls(ctx, today) {
   return current === extendedMinutes
     ? button('Return to 15 minutes', () => changePace(standardMinutes))
     : el('div', { class: 'stack compact' }, button('Try the 18-minute plan', () => changePace(extendedMinutes)),
-      el('p', { class: 'muted' }, 'Stay at 15 minutes if that suits you. Try the longer walk only if it feels comfortable.'));
-}
-
-function timerControls(ctx, key, minutes) {
-  const timer = timers.get(key) || { left: minutes * 60_000, endsAt: null, minutes };
-  timers.set(key, timer);
-  const clock = el('output', { class: 'exercise-clock', 'aria-label': 'Time remaining' });
-  const pace = select('timerLength', ['1', '2', '3', '4', '5', '6', '7', '10'], String(timer.minutes), { 'aria-label': 'Timer length in minutes' });
-  const timeLeft = () => timer.endsAt === null ? timer.left : Math.max(0, timer.endsAt - Date.now());
-  const draw = () => {
-    const left = timeLeft();
-    if (left === 0) { timer.left = 0; timer.endsAt = null; }
-    const seconds = Math.ceil(left / 1000);
-    clock.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-    toggle.textContent = timer.endsAt === null ? left === timer.minutes * 60_000 || left === 0 ? 'Start' : 'Resume' : 'Pause';
-  };
-  const toggle = button('Start', () => {
-    if (timer.endsAt !== null) { timer.left = timeLeft(); timer.endsAt = null; }
-    else timer.endsAt = Date.now() + (timer.left || timer.minutes * 60_000);
-    draw();
-  }, { class: 'primary' });
-  function reset() {
-    timer.minutes = Number(pace.value);
-    timer.left = timer.minutes * 60_000;
-    timer.endsAt = null;
-    draw();
-  }
-  pace.addEventListener('change', reset);
-  draw();
-  const tick = window.setInterval(draw, 250);
-  ctx.whileVisible(() => {
-    window.clearInterval(tick);
-    if (timer.endsAt !== null) { timer.left = timeLeft(); timer.endsAt = null; }
-  });
-  return el('div', { class: 'exercise-controls' }, clock, field('Timer minutes', pace),
-    el('div', { class: 'actions' }, toggle, button('Reset', reset)));
+      el('p', { class: 'muted' }, 'Stay at 15 minutes if that suits you. The 18-minute routine adds more time to rest between movements.'));
 }
 
 function demonstration(exercise) {
@@ -191,11 +165,15 @@ function demonstration(exercise) {
       el('a', { href: exercise.guide, target: '_blank', rel: 'noopener noreferrer' }, 'Read the movement guide')));
 }
 
+export function walkingDemonstration() {
+  return demonstration(exercises.walk);
+}
+
 function isDone(records, id, day) {
   return records.some(item => item.kind === 'prenatal-exercise' && item.routineId === id && item.date === day && item.done);
 }
 
-function exerciseCard(ctx, id, day, minutes, next) {
+function exerciseCard(ctx, id, day, minutes, next, openWorkout) {
   const exercise = exercises[id];
   const record = ctx.state.records.find(item => item.kind === 'prenatal-exercise' && item.routineId === id && item.date === day);
   const notes = input('exerciseNote', 'text', record?.notes || '', { placeholder: 'How did it feel?', maxlength: 1200 });
@@ -212,7 +190,7 @@ function exerciseCard(ctx, id, day, minutes, next) {
     el('div', { class: 'stack compact' }, el('strong', {}, 'Why do it?'),
       exercise.benefits.map(benefit => el('p', { class: 'muted' }, benefit))),
     el('ol', { class: 'exercise-steps' }, exercise.steps.map(description => el('li', {}, description))),
-    timerControls(ctx, `${day}:${id}:${minutes}`, minutes),
+    button('Time this exercise', () => openWorkout(id), { class: 'primary' }),
     el('div', { class: 'exercise-note' }, field('Exercise note', notes),
       el('div', { class: 'actions' }, button('Save note', () => save(!!record?.done)),
         button(record?.done ? '✓ Done' : 'Mark done', () => save(!record?.done), { 'aria-pressed': !!record?.done }),
@@ -252,7 +230,7 @@ export function renderPrenatalExercise(ctx, referenceDate, target = ctx.root) {
   const choice = ctx.state.records.find(item => item.kind === 'prenatal-exercise' && item.routineId === chairOptionId && item.date === selected);
   const useChair = choice ? choice.seatedOnly === true : trimester === 3;
   const chairMove = middle.includes('march') ? 'extension' : 'march';
-  const plan = pregnant ? ['walk', ...middle.map((id, index) => useChair && index === 2 ? chairMove : id), 'breathing'] : ['breathing'];
+  const plan = pregnant ? ['ankles', ...middle.map((id, index) => useChair && index === 2 ? chairMove : id), 'breathing'] : ['breathing'];
   const toggleChair = () => ctx.commit(draft => {
     const saved = draft.records.find(item => item.kind === 'prenatal-exercise' && item.routineId === chairOptionId && item.date === selected);
     if (saved) saved.seatedOnly = !useChair;
@@ -260,9 +238,29 @@ export function renderPrenatalExercise(ctx, referenceDate, target = ctx.root) {
   });
   const active = plan.includes(activeMovement) ? activeMovement : plan[0];
   const total = pregnant ? paceFor(ctx.state.records, selected) : exercises.breathing.minutes;
-  const duration = id => exercises[id].minutes + (id === 'walk' ? total - standardMinutes : 0);
+  const duration = id => exercises[id].minutes;
   const next = plan[plan.indexOf(active) + 1];
   const done = plan.filter(id => isDone(ctx.state.records, id, selected)).length;
+  const sessionKey = `${pregnant ? 'prenatal' : 'postpartum'}:${selected}`;
+  if (!workouts.has(sessionKey)) {
+    if (workouts.size >= 14) workouts.delete(workouts.keys().next().value);
+    workouts.set(sessionKey, newWorkout());
+  }
+  const workout = workouts.get(sessionKey);
+  const addedRest = (total === extendedMinutes ? 45 : 0);
+  if (!workout.customRest && !workout.run) workout.rest = 15 + addedRest;
+  const entry = id => ({ id, label: exercises[id].name, seconds: duration(id) * 60 });
+  const options = (pregnant ? Object.keys(exercises).filter(id => id !== 'walk') : ['breathing']).map(entry);
+  const routine = plan.map((id, index) => ({ ...entry(id), seconds: duration(id) * 60 + (index < plan.length - 1 ? addedRest : 0) }));
+  const timer = renderWorkout(ctx, workout, { routine, options,
+    saveCompleted: ids => ctx.commit(draft => {
+      for (const id of ids) {
+        const existing = draft.records.find(item => item.kind === 'prenatal-exercise' && item.routineId === id && item.date === selected);
+        if (existing) existing.done = true;
+        else draft.records.push({ id: uid(), kind: 'prenatal-exercise', date: selected, routineId: id, title: exercises[id].name, done: true });
+      }
+    }),
+  });
   const day = input('exerciseDate', 'date', selected, { 'aria-label': 'Exercise date' });
   day.addEventListener('change', () => pick(day.value));
   target.append(
@@ -280,6 +278,7 @@ export function renderPrenatalExercise(ctx, referenceDate, target = ctx.root) {
           });
         })),
       el('p', { class: 'muted' }, pregnant && details && details.days >= 0 ? `For ${formatDate(selected)} · Week ${details.week} · Trimester ${trimester}` : `For ${formatDate(selected)}`),
+      button('Open workout timer', () => timer.open()),
       pregnant
         ? el('div', { class: 'stack' },
           el('div', { class: 'actions' }, el('span', { class: 'pill' }, `5 movements · ${total} min including rests`),
@@ -293,5 +292,5 @@ export function renderPrenatalExercise(ctx, referenceDate, target = ctx.root) {
             plan.map((id, i) => button(`${i + 1}. ${exercises[id].name}${isDone(ctx.state.records, id, selected) ? ' ✓' : ''}`,
               () => pickMovement(id), { class: id === active ? 'primary' : '', 'aria-pressed': id === active }))))
         : el('p', { class: 'muted' }, 'Ask your care team which activities fit your recovery. The optional seated breathing exercise is shown below.')),
-    exerciseCard(ctx, active, selected, duration(active), next ? () => pickMovement(next) : null));
+    exerciseCard(ctx, active, selected, duration(active), next ? () => pickMovement(next) : null, timer.open), timer.panel);
 }

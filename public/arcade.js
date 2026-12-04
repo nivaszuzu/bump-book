@@ -138,13 +138,15 @@ function games() {
   const count = el('p', { class: 'muted', role: 'status' });
   const prev = button('Previous', () => { cataloguePage--; drawCatalogue(); });
   const next = button('Next', () => { cataloguePage++; drawCatalogue(); });
-  const pageLabel = el('span', { class: 'muted' });
+  const pagePicker = select('gamePage', [], '', { 'aria-label': 'Jump to arcade page' });
 
   function matchingGames() {
-    const query = gameSearch.trim().toLowerCase();
-    return arcadeGames.filter(item => (gameType === 'all' || gameType === item.type.id) &&
-      (catalogueMode === 'all' || item.type.modes.includes(catalogueMode)) &&
-      (!query || `${item.title} ${item.type.id} ${item.type.title} ${item.type.description}`.toLowerCase().includes(query)));
+    const terms = gameSearch.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    return arcadeGames.filter(item => {
+      const text = `${item.title} ${item.type.id} ${item.type.title} ${item.type.description}`.toLowerCase();
+      return (gameType === 'all' || gameType === item.type.id) &&
+        (catalogueMode === 'all' || item.type.modes.includes(catalogueMode)) && terms.every(term => text.includes(term));
+    });
   }
 
   function drawGame(focus = false) {
@@ -185,7 +187,11 @@ function games() {
     }));
     prev.disabled = cataloguePage === 0;
     next.disabled = cataloguePage >= pageCount - 1;
-    pageLabel.textContent = matches.length > pageSize ? `${cataloguePage + 1} of ${pageCount}` : '';
+    pagePicker.hidden = pageCount < 2;
+    pagePicker.replaceChildren(...Array.from({ length: pageCount }, (_, index) =>
+      el('option', { value: index }, `Page ${index + 1} of ${pageCount}`)));
+    pagePicker.value = String(cataloguePage);
+    random.disabled = !matches.some(item => item !== gameSelection);
   }
 
   function changeFilters() {
@@ -200,6 +206,7 @@ function games() {
   search.addEventListener('input', changeFilters);
   type.addEventListener('change', changeFilters);
   modes.addEventListener('change', changeFilters);
+  pagePicker.addEventListener('change', () => { cataloguePage = Number(pagePicker.value); drawCatalogue(); });
   const random = button('Surprise me', () => {
     const options = matchingGames().filter(item => item !== gameSelection);
     if (options.length) choose(options[Math.floor(Math.random() * options.length)]);
@@ -209,13 +216,13 @@ function games() {
 
   return el('div', { class: 'stack arcade-games' },
     el('div', { class: 'card stack arcade-catalogue' },
-      el('h2', {}, '100 arcade challenges'),
-      el('p', { class: 'muted' }, 'Pick a challenge across 10 game types. Play alone or share this phone.'),
+      el('h2', {}, `${arcadeGames.length} arcade challenges`),
+      el('p', { class: 'muted' }, `Explore ${arcadeTypes.length} game types. Play alone, solve puzzles together, or pass the phone to take turns.`),
       el('div', { class: 'form-grid' }, field('Search games', search), field('Game type', type), field('Find games for', modes),
         field('Play selected game', playing)),
       el('div', { class: 'actions' }, random)),
     game,
-    card('Choose another game', count, list, el('div', { class: 'actions arcade-pagination' }, prev, pageLabel, next)));
+    card('Choose another game', count, list, el('div', { class: 'actions arcade-pagination' }, prev, pagePicker, next)));
 }
 
 function ideas(ctx) {

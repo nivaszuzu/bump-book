@@ -101,17 +101,256 @@ const clues = [
   ['Lazy weekend', 'PICNIC BOOKMARK SLIPPERS CARTOON NAP'],
 ];
 
+const picturePacks = [...pictureGroups, ...themes, ...[
+  ['Tea tray', '🍵 🍯 🍋 🫖 🍪 🥛 🍰 ☕', 'green tea|honey|lemon|teapot|cookie|milk|cake|coffee'],
+  ['Winter layers', '🧣 🧤 🧦 🧥 🥾 🧶 🎿 ⛄', 'scarf|mittens|socks|coat|boot|yarn|skis|snowman'],
+  ['Tiny instruments', '🪇 🥁 🪈 🎷 🪗 🎻 🎸 🎺', 'maracas|drum|flute|saxophone|accordion|violin|guitar|trumpet'],
+  ['From seed to table', '🌱 🌽 🥕 🫛 🥔 🥬 🍅 🥦', 'seedling|corn|carrot|peas|potato|greens|tomato|broccoli'],
+  ['Art trolley', '🖍️ ✂️ 📐 ✏️ 🖌️ 🎨 🖇️ 🧵', 'crayon|scissors|triangle ruler|pencil|paintbrush|palette|paper clips|thread'],
+  ['First light', '🌄 🐓 🐦 🪺 ☀️ 🌻 🕊️ 🌤️', 'sunrise|rooster|songbird|nest|sun|sunflower|dove|sun behind cloud'],
+  ['Shop window', '👓 👜 ⌚ 👒 🪭 🧢 👟 🎀', 'glasses|handbag|watch|hat|fan|cap|running shoe|ribbon'],
+  ['Fruit colours', '🥭 🍍 🥝 🫐 🍑 🍌 🍈 🥥', 'mango|pineapple|kiwi|blueberries|peach|banana|melon|coconut'],
+].map(pictureSet)];
+
+const wordTopics = [
+  ['Flower stall', 'DAISY PETAL VIOLET LILAC JASMINE ORCHID PEONY TULIP POPPY DAHLIA'],
+  ['A warm kitchen', 'KETTLE TOASTER GRATER LADLE APRON WHISK SAUCER SPOON TEAPOT SKILLET'],
+  ['Fresh fruit', 'MANGO GUAVA PAPAYA LEMON PINEAPPLE PEACH COCONUT GRAPE MELON BANANA'],
+  ['Rain on the window', 'DRIZZLE RAINCOAT THUNDER RAINBOW UMBRELLA PUDDLE CLOUD MIST RAINFALL LIGHTNING'],
+  ['Slow afternoon', 'BOOKMARK BLANKET CANDLE NOVEL PUZZLE PILLOW SLIPPERS TEACUP KNITTING STORY'],
+  ['Travel day', 'TICKET PASSPORT CAMERA LUGGAGE PLATFORM SUITCASE TROLLEY POSTCARD JOURNEY COMPASS'],
+  ['Beach walk', 'SANDCASTLE SHELL PEBBLE TOWEL SUNSET DUNES WAVES SEAGULL FOAM SHORELINE'],
+  ['Spice shelf', 'GINGER CORIANDER PEPPER CUMIN CINNAMON VANILLA TURMERIC CARDAMOM CLOVES NUTMEG'],
+  ['Local garden', 'SEEDLING SHOVEL TRELLIS PLANTER SUNFLOWER MULCH WATERING TOMATO BASIL GLOVES'],
+  ['The night sky', 'COMET MOONLIGHT SATELLITE PLANET GALAXY ORBIT METEOR NEBULA ECLIPSE STARLIGHT'],
+  ['In the carpenter’s box', 'HAMMER PLIERS DRILL SPANNER LEVEL CHISEL MALLET CLAMP RULER SANDPAPER'],
+  ['Woodland path', 'BADGER RABBIT SQUIRREL HEDGEHOG OWL FOX OTTER DEER BEAVER WOODPECKER'],
+  ['Ocean shore', 'OCTOPUS TURTLE SEAWEED ANCHOR CORAL DOLPHIN LOBSTER JELLYFISH STARFISH SARDINE'],
+  ['Music room', 'TRUMPET GUITAR PIANO VIOLIN DRUM TIMPANI CELLO TROMBONE FLUTE CLARINET'],
+  ['At the craft table', 'PALETTE CRAYON PAPER RIBBON GLITTER WATERCOLOUR SCISSORS STENCIL EASEL CHARCOAL'],
+  ['Breakfast table', 'TOAST PANCAKE PORRIDGE YOGURT OMELET WAFFLE GRANOLA BERRIES COFFEE MUFFIN'],
+];
+
+const preferenceTopics = [...preferences, ...[
+  ['Picture day', 'Frame a photo|Mountains|Family portrait; Pick a colour|Terracotta|Soft green; Make an album|Tiny prints|Full pages; Choose a backdrop|Garden wall|Quiet room; Capture a moment|First light|After dinner'],
+  ['Weekend project', 'Make something useful|A shelf|A storage basket; Spend an hour|Tidy the desk|Sort photographs; Pick a tool|Paintbrush|Needle and thread; Decorate with|Woven cloth|Found objects; Celebrate with|A cup of tea|A favourite song'],
+  ['Comfort food', 'Pick a homely meal|Lentil soup|Rice and vegetables; Add a little crunch|Seeds|Crackers; Order something sweet|Fruit tart|Rice pudding; Bring to the table|Pickles|A fresh salad; Warm drink|Mint tea|Spiced milk'],
+  ['Celebrate together', 'Pick a decoration|Paper stars|A bowl of flowers; Choose an activity|Tell stories|Look at photos; Send a note|A thank-you|An invitation; Pick a time|Brunch|Evening; Keep a souvenir|A photo|A short recording'],
+  ['A tiny getaway', 'Roll out a plan|A town walk|A garden visit; Pick a place to pause|Bench by a pond|A cafe table; Pack a small treat|Biscuits|Fresh fruit; Pick your portable fun|Crosswords|Playing cards; Take home|A postcard|A pressed leaf'],
+  ['One lazy morning', 'Wake up to|A song|Quiet; Choose what to wear|Loose layers|Your favourite home clothes; Spend a little time|Read|Watch clouds; Pick a morning ritual|Write a note|Share a drink; Make one plan|A short stroll|Call someone you miss'],
+]];
+
+const extensionSize = 64;
+const newTypeSize = 80;
+const pad = number => String(number).padStart(2, '0');
+
+function seededRandom(seed) {
+  let value = seed;
+  return () => {
+    value = (Math.imul(value, 1664525) + 1013904223) >>> 0;
+    return value / 4294967296;
+  };
+}
+
+const integer = (random, min, max) => min + Math.floor(random() * (max - min + 1));
+const pick = (random, items) => items[integer(random, 0, items.length - 1)];
+const positions = size => Array.from({ length: size }, (_, index) => index);
+const order = values => [...values].sort((a, b) => a - b);
+
+function uniqueLevels(count, seed, create, key, originals = []) {
+  const random = seededRandom(seed);
+  const seen = new Set(originals.map(key));
+  const levels = [];
+  for (let attempt = 0; levels.length < count && attempt < 5000; attempt++) {
+    const value = create(random, levels.length);
+    if (!value) continue;
+    const fingerprint = key(value);
+    if (seen.has(fingerprint)) continue;
+    levels.push(value);
+    seen.add(fingerprint);
+  }
+  if (levels.length !== count) throw new Error('Could not generate the arcade challenge catalogue.');
+  return levels;
+}
+
+function pictureSelection(pack, count, random) {
+  const chosen = shuffled(positions(pack.glyphs.length), random).slice(0, count);
+  return { glyphs: chosen.map(i => pack.glyphs[i]), labels: chosen.map(i => pack.labels[i]) };
+}
+
+const memoryLevels = uniqueLevels(extensionSize, 401, (random, index) => {
+  const pack = pick(random, picturePacks.filter(picture => picture.glyphs.length >= 6));
+  const pairCount = integer(random, 3 + index % 3, pack.glyphs.length);
+  return { title: `${pack.title} · ${pairCount} pairs · ${pad(index + 11)}`, pairCount, ...pictureSelection(pack, pairCount, random) };
+}, ({ glyphs }) => [...glyphs].sort().join('|'), themes.map((theme, index) => ({ glyphs: theme.glyphs.slice(0, originalPairs(index)) })));
+
+const oddLevels = uniqueLevels(extensionSize, 421, (random, index) => {
+  const visiting = pictureGroups[index % pictureGroups.length];
+  const matching = shuffled(pictureGroups.filter(group => group !== visiting), random).slice(0, 5);
+  const oddRounds = matching.map(theme => {
+    const local = pictureSelection(theme, 3, random);
+    const visitor = pick(random, positions(visiting.glyphs.length).filter(i => !theme.glyphs.includes(visiting.glyphs[i])));
+    return { topic: theme.title, options: [
+      ...local.glyphs.map((glyph, i) => ({ glyph, label: local.labels[i], odd: false })),
+      { glyph: visiting.glyphs[visitor], label: visiting.labels[visitor], odd: true },
+    ] };
+  });
+  return { title: `${visiting.title} visiting · ${pad(index + 11)}`, oddRounds };
+}, ({ oddRounds }) => oddRounds.map(({ topic, options }) => `${topic}:${options.map(({ glyph }) => glyph).sort().join('')}`).sort().join('|'));
+
+const echoLevels = uniqueLevels(extensionSize, 443, (random, index) => {
+  const pack = pick(random, picturePacks);
+  const count = integer(random, 3, Math.min(6, pack.glyphs.length));
+  const selection = pictureSelection(pack, count, random);
+  const pattern = Array.from({ length: integer(random, 4, 10) }, () => integer(random, 0, count - 1));
+  if (new Set(pattern).size < 3) return null;
+  return { title: `${pack.title} · ${pattern.length} beats · ${pad(index + 11)}`, ...selection, pattern };
+}, ({ glyphs, pattern }) => `${[...glyphs].sort().join('|')}:${pattern.map(i => glyphs[i]).join('|')}`);
+
+const wordLevels = uniqueLevels(extensionSize, 461, (random, index) => {
+  const [topic, bank] = wordTopics[index % wordTopics.length];
+  const set = shuffled(bank.split(' '), random).slice(0, integer(random, 4, 6));
+  return [`${topic} · ${pad(index + 11)}`, set.join(' '), topic];
+}, ([, set]) => set.split(' ').sort().join(' '), words);
+
+const sumLevels = uniqueLevels(extensionSize, 491, (random, index) => {
+  const numbers = Array.from({ length: integer(random, 4, 8) }, () => integer(random, 1, 13 + Math.floor(index / 4)));
+  const bySize = shuffled(numbers, random);
+  const negative = integer(random, 1, bySize.length - 2);
+  const target = Math.abs(bySize.reduce((total, number, i) => total + (i < negative ? -number : number), 0));
+  if (target < 1 || target === numbers.reduce((total, number) => total + number, 0)) return null;
+  return [`Make ${target} with ${numbers.length} tiles · ${pad(index + 11)}`, order(numbers), target];
+}, ([, numbers, target]) => `${order(numbers).join(',')}:${target}`, sums);
+
+function switchPattern(size, moves) {
+  const cells = Array(size * size).fill(0);
+  for (const move of moves) for (const index of neighbours(move, size)) cells[index] ^= 1;
+  return cells;
+}
+
+const switchLevels = uniqueLevels(extensionSize, 503, (random, index) => {
+  const size = index < 12 ? 3 : index < 43 ? 4 : 5;
+  const hits = shuffled(positions(size * size), random).slice(0, integer(random, 2, size * 2));
+  if (switchPattern(size, hits).every(value => value === 0)) return null;
+  return [`${size} × ${size} flower beds · ${pad(index + 11)}`, size, hits];
+}, ([, size, hits]) => `${size}:${switchPattern(size, hits).join('')}`, switches);
+
+const lines = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+const wonBoard = board => lines.find(([a, b, c]) => board[a] && board[a] === board[b] && board[a] === board[c]);
+const nextMark = board => board.filter(mark => mark === 'X').length === board.filter(mark => mark === 'O').length ? 'X' : 'O';
+
+function boardBySymmetry(board) {
+  const signatures = [];
+  for (const mirrored of [false, true]) {
+    for (let turn = 0; turn < 4; turn++) {
+      const rotated = positions(9).map(pos => {
+        let row = Math.floor(pos / 3);
+        let col = mirrored ? 2 - pos % 3 : pos % 3;
+        for (let i = 0; i < turn; i++) [row, col] = [col, 2 - row];
+        return board[row * 3 + col] || '.';
+      });
+      signatures.push(rotated.join(''));
+    }
+  }
+  return signatures.sort()[0];
+}
+
+const boardLevels = uniqueLevels(extensionSize, 521, (random, index) => {
+  const orderOfPlay = shuffled(positions(9), random).slice(0, integer(random, 2, 7));
+  const board = Array(9).fill('');
+  orderOfPlay.forEach((pos, i) => { board[pos] = i % 2 ? 'O' : 'X'; });
+  if (wonBoard(board)) return null;
+  return [`${nextMark(board)} to move · ${orderOfPlay.length} marks · ${pad(index + 11)}`, board];
+}, ([, board]) => boardBySymmetry(board), boards);
+
+const pileLevels = uniqueLevels(extensionSize, 559, (random, index) => {
+  const initial = integer(random, 5, 16 + Math.floor(index / 2));
+  const limit = integer(random, 2, Math.min(8, initial - 2));
+  const leaveLast = index % 2 === 1;
+  return [`${initial} pebbles · ${leaveLast ? 'Leave' : 'Take'} the last · ${pad(index + 11)}`, initial, limit, leaveLast];
+}, ([, initial, limit, leaveLast]) => `${initial}:${limit}:${leaveLast}`, piles);
+
+const preferenceLevels = uniqueLevels(extensionSize, 577, (random, index) => {
+  const first = preferenceTopics[index % preferenceTopics.length];
+  const second = pick(random, preferenceTopics.filter(pack => pack !== first));
+  const starters = shuffled(first[1].split('; '), random).slice(0, 3);
+  const finishers = shuffled(second[1].split('; '), random).slice(0, 2);
+  return [`${first[0]} and ${second[0].toLowerCase()} · ${pad(index + 11)}`, [...starters, ...finishers].join('; ')];
+}, ([, prompts]) => prompts.split('; ').sort().join('; '), preferences);
+
+const clueLevels = uniqueLevels(extensionSize, 593, (random, index) => {
+  const first = wordTopics[index % wordTopics.length];
+  const second = pick(random, wordTopics.filter(pack => pack !== first));
+  const starters = shuffled(first[1].split(' '), random).slice(0, 3);
+  const finishers = shuffled(second[1].split(' ').filter(word => !starters.includes(word)), random).slice(0, 3);
+  return [`${first[0]} and ${second[0].toLowerCase()} · ${pad(index + 11)}`, [...starters, ...finishers].join(' ')];
+}, ([, set]) => set.split(' ').sort().join(' '), clues);
+
+function routeLength(size, start, goal, stones) {
+  const blocked = new Set(stones);
+  const distance = new Map([[start, 0]]);
+  const queue = [start];
+  for (let cursor = 0; cursor < queue.length; cursor++) {
+    const cell = queue[cursor];
+    if (cell === goal) return distance.get(cell);
+    for (const next of neighbours(cell, size).slice(1)) {
+      if (blocked.has(next) || distance.has(next)) continue;
+      distance.set(next, distance.get(cell) + 1);
+      queue.push(next);
+    }
+  }
+  return Infinity;
+}
+
+const routeLevels = uniqueLevels(newTypeSize, 607, (random, index) => {
+  const size = index < 20 ? 4 : index < 50 ? 5 : 6;
+  const start = integer(random, 0, size - 1) * size;
+  const goal = integer(random, 0, size - 1) * size + size - 1;
+  const candidates = positions(size * size).filter(cell => cell !== start && cell !== goal);
+  const stones = order(shuffled(candidates, random).slice(0, integer(random, size - 1, size * 2)));
+  const checkpoint = index % 3 === 2 ? pick(random, candidates.filter(cell => !stones.includes(cell))) : null;
+  const min = checkpoint === null ? routeLength(size, start, goal, stones) :
+    routeLength(size, start, checkpoint, stones) + routeLength(size, checkpoint, goal, stones);
+  if (!Number.isFinite(min) || min < size || min > size * 3) return null;
+  const budget = min + (index < 36 ? 2 : 0);
+  return { title: `${checkpoint === null ? 'Find the flag' : 'Gather the star'} · ${size} × ${size} · ${pad(index + 1)}`,
+    size, start, goal, stones, checkpoint, budget };
+}, ({ size, start, goal, stones, checkpoint }) => `${size}:${start}:${goal}:${checkpoint}:${stones.join(',')}`);
+
+const sortedTiles = size => [...positions(size * size - 1).map(index => index + 1), 0];
+const orderedTiles = tiles => tiles.every((value, index) => value === (index + 1) % tiles.length);
+
+const slideLevels = uniqueLevels(newTypeSize, 631, (random, index) => {
+  const size = index < 38 ? 3 : 4;
+  const tiles = sortedTiles(size);
+  let blank = tiles.length - 1;
+  let previous = -1;
+  const solution = [];
+  const moves = index < 15 ? integer(random, 4, 7) : integer(random, 9, 21);
+  for (let step = 0; step < moves; step++) {
+    const next = pick(random, neighbours(blank, size).slice(1).filter(cell => cell !== previous));
+    [tiles[blank], tiles[next]] = [tiles[next], tiles[blank]];
+    solution.unshift(blank);
+    previous = blank;
+    blank = next;
+  }
+  if (orderedTiles(tiles)) return null;
+  return { title: `${size} × ${size} tile grid · ${pad(index + 1)}`, size, tiles, solution };
+}, ({ tiles }) => tiles.join(','));
+
 export const arcadeTypes = [
-  { id: 'memory', title: 'Match the pairs', modes: soloAndTogether, description: 'Turn over cards and find all the matching pairs.', entries: themes, create: memory },
-  { id: 'odd', title: 'Odd one out', modes: soloAndTogether, description: 'Find the picture that belongs to a different theme.', entries: pictureGroups, create: oddOneOut },
-  { id: 'echo', title: 'Pattern echo', modes: soloAndTogether, description: 'Study a sequence and tap the same pictures in order.', entries: themes, create: echo },
-  { id: 'words', title: 'Letter jumble', modes: soloAndTogether, description: 'Use the letters to make a word that fits each set.', entries: words, create: jumble },
-  { id: 'sums', title: 'Reach the total', modes: soloAndTogether, description: 'Add or subtract every tile to reach the target.', entries: sums, create: numberTarget },
-  { id: 'switches', title: 'Garden switches', modes: soloAndTogether, description: 'Tap a tile to flip its neighbours and close every flower.', entries: switches, create: gardenSwitches },
-  { id: 'boards', title: 'Three in a row', modes: soloAndTogether, description: 'Play X or O and put three marks on a line.', entries: boards, create: threeInRow },
-  { id: 'piles', title: 'Pebble picks', modes: soloAndTogether, description: 'Take turns removing pebbles and plan for the last one.', entries: piles, create: pebblePicks },
-  { id: 'preferences', title: 'Guess my pick', modes: ['together'], description: 'Pick an answer in secret and see how well your partner knows you.', entries: preferences, create: guessPick },
-  { id: 'clues', title: 'Clue courier', modes: ['together'], description: 'Pass the phone and describe a secret word for your partner to guess.', entries: clues, create: clueCourier },
+  { id: 'memory', title: 'Match the pairs', modes: soloAndTogether, description: 'Turn over cards and find all the matching pairs.', entries: [...themes, ...memoryLevels], create: memory },
+  { id: 'odd', title: 'Odd one out', modes: soloAndTogether, description: 'Find the picture that belongs to a different theme.', entries: [...pictureGroups, ...oddLevels], create: oddOneOut },
+  { id: 'echo', title: 'Pattern echo', modes: soloAndTogether, description: 'Study a sequence and tap the same pictures in order.', entries: [...themes, ...echoLevels], create: echo },
+  { id: 'words', title: 'Letter jumble', modes: soloAndTogether, description: 'Use the letters to make a word that fits each set.', entries: [...words, ...wordLevels], create: jumble },
+  { id: 'sums', title: 'Reach the total', modes: soloAndTogether, description: 'Add or subtract every tile to reach the target.', entries: [...sums, ...sumLevels], create: numberTarget },
+  { id: 'switches', title: 'Garden switches', modes: soloAndTogether, description: 'Tap a tile to flip its neighbours and close every flower.', entries: [...switches, ...switchLevels], create: gardenSwitches },
+  { id: 'boards', title: 'Three in a row', modes: soloAndTogether, description: 'Play X or O and put three marks on a line.', entries: [...boards, ...boardLevels], create: threeInRow },
+  { id: 'piles', title: 'Pebble picks', modes: soloAndTogether, description: 'Take turns removing pebbles and plan for the last one.', entries: [...piles, ...pileLevels], create: pebblePicks },
+  { id: 'preferences', title: 'Guess my pick', modes: ['together'], description: 'Pick an answer in secret and see how well your partner knows you.', entries: [...preferences, ...preferenceLevels], create: guessPick },
+  { id: 'clues', title: 'Clue courier', modes: ['together'], description: 'Pass the phone and describe a secret word for your partner to guess.', entries: [...clues, ...clueLevels], create: clueCourier },
+  { id: 'routes', title: 'Find the trail', modes: soloAndTogether, description: 'Walk around stones and reach the flag within the move budget.', entries: routeLevels, create: trailGame },
+  { id: 'slides', title: 'Sliding tiles', modes: soloAndTogether, description: 'Slide numbered tiles into the empty space to put them in order.', entries: slideLevels, create: slideGame },
 ];
 
 export const arcadeGames = arcadeTypes.flatMap(type => type.entries.map((entry, index) => ({
@@ -120,10 +359,10 @@ export const arcadeGames = arcadeTypes.flatMap(type => type.entries.map((entry, 
   type, entry, index,
 })));
 
-function shuffled(items) {
+function shuffled(items, random = Math.random) {
   const copy = [...items];
   for (let index = copy.length - 1; index > 0; index--) {
-    const other = Math.floor(Math.random() * (index + 1));
+    const other = Math.floor(random() * (index + 1));
     [copy[index], copy[other]] = [copy[other], copy[index]];
   }
   return copy;
@@ -153,8 +392,10 @@ function results(message, restart) {
   return el('div', { class: 'record stack', 'data-game-result': 'true' }, el('strong', {}, message), button('Play again', restart));
 }
 
+function originalPairs(index) { return [6, 4, 5, 7, 4, 6, 7, 5, 6, 8][index]; }
+
 function memory({ entry: theme, index }) {
-  const pairCount = [6, 4, 5, 7, 4, 6, 7, 5, 6, 8][index];
+  const pairCount = theme.pairCount || originalPairs(index);
   const symbols = theme.glyphs.slice(0, pairCount).map((glyph, i) => ({ glyph, label: theme.labels[i] }));
   const screen = gameScreen();
   const board = el('div', { class: 'match-board', 'aria-label': 'Memory match cards' });
@@ -204,9 +445,10 @@ function oddOneOut({ entry: theme, index }) {
     }
     screen.status.textContent = `Picture ${round + 1} of 5 · ${score} correct`;
     const read = (source, position, odd = false) => ({ glyph: source.glyphs[position], label: source.labels[position], odd });
-    const outsider = pictureGroups[(index + round + 1) % pictureGroups.length];
-    const position = round % outsider.glyphs.length;
-    const options = shuffled([
+    const generated = theme.oddRounds?.[round];
+    const outsider = generated ? null : pictureGroups[(index + round + 1) % pictureGroups.length];
+    const position = outsider ? round % outsider.glyphs.length : 0;
+    const options = shuffled(generated?.options || [
       ...shuffled(theme.glyphs.map((_, i) => read(theme, i))).filter(option => option.glyph !== outsider.glyphs[position]).slice(0, 3),
       read(outsider, position, true),
     ]);
@@ -221,7 +463,7 @@ function oddOneOut({ entry: theme, index }) {
       next.hidden = false;
       next.focus();
     }, i, { text: option.glyph, visible: true })));
-    screen.body.replaceChildren(el('p', {}, `Three pictures fit “${theme.title}”. Which one is the visitor?`), board, feedback, next);
+    screen.body.replaceChildren(el('p', {}, `Three pictures fit “${generated?.topic || theme.title}”. Which one is the visitor?`), board, feedback, next);
   }
   function start() { round = 0; score = 0; draw(); }
   start();
@@ -230,8 +472,8 @@ function oddOneOut({ entry: theme, index }) {
 
 function echo({ entry: theme, index }) {
   const screen = gameScreen();
-  const size = 3 + index % 4;
-  const maxLength = 3 + Math.floor(index / 2);
+  const size = theme.pattern ? theme.glyphs.length : 3 + index % 4;
+  const maxLength = theme.pattern?.length || 3 + Math.floor(index / 2);
   let sequence, taps, shown, done;
   const pictures = values => values.map(position => theme.glyphs[position]).join(' ');
   const names = values => values.map(position => theme.labels[position]).join(', ');
@@ -259,17 +501,17 @@ function echo({ entry: theme, index }) {
         taps.push(pos);
         if (taps.length === sequence.length) {
           done = sequence.length === maxLength;
-          if (!done) { sequence.push(Math.floor(Math.random() * size)); shown = true; }
+          if (!done) { sequence.push(theme.pattern?.[sequence.length] ?? Math.floor(Math.random() * size)); shown = true; }
         }
         render();
       }, pos, { text: glyph, visible: true }))), button('See the pattern again', () => { shown = true; render(); }));
   }
-  function start() { sequence = [0, 1].map(() => Math.floor(Math.random() * size)); taps = []; shown = true; done = false; render(); }
+  function start() { sequence = theme.pattern?.slice(0, 2) || [0, 1].map(() => Math.floor(Math.random() * size)); taps = []; shown = true; done = false; render(); }
   start();
   return screen.view;
 }
 
-function jumble({ entry: [, set] }) {
+function jumble({ entry: [, set, topic] }) {
   const screen = gameScreen();
   const answers = set.split(' ');
   let round, tiles, selected, score, feedback, answered;
@@ -280,7 +522,8 @@ function jumble({ entry: [, set] }) {
       return;
     }
     screen.status.textContent = `Word ${round + 1} of ${answers.length} · ${score} solved`;
-    screen.body.replaceChildren(el('p', { class: 'arcade-sequence' }, selected.map(pos => tiles[pos]).join('') || 'Pick your letters'),
+    screen.body.replaceChildren(topic ? el('p', { class: 'muted' }, `Word theme: ${topic}`) : '',
+      el('p', { class: 'arcade-sequence' }, selected.map(pos => tiles[pos]).join('') || 'Pick your letters'),
       el('div', { class: 'match-board' }, tiles.map((letter, pos) => tile(`Letter ${letter} at position ${pos + 1}`, () => {
         selected.push(pos); feedback = ''; draw();
       }, pos, { text: letter, visible: true, disabled: selected.includes(pos) || answered }))),
@@ -352,10 +595,6 @@ function gardenSwitches({ entry: [, size, startingMoves] }) {
   start();
   return screen.view;
 }
-
-const lines = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
-const wonBoard = board => lines.find(([a, b, c]) => board[a] && board[a] === board[b] && board[a] === board[c]);
-const nextMark = board => board.filter(mark => mark === 'X').length === board.filter(mark => mark === 'O').length ? 'X' : 'O';
 
 function threeInRow({ entry: [, opening], mode }) {
   const screen = gameScreen();
@@ -469,6 +708,62 @@ function clueCourier({ entry: [, set] }) {
   }
   function start() { round = 0; score = 0; visible = false; draw(); }
   start();
+  return screen.view;
+}
+
+function trailGame({ entry: { size, start, goal, stones, checkpoint, budget } }) {
+  const screen = gameScreen();
+  const grid = el('div', { class: `match-board arcade-grid-${size} arcade-trail`, 'aria-label': 'Trail tiles' });
+  const controls = el('div', { class: 'actions' });
+  const blocked = new Set(stones);
+  let path;
+
+  function draw() {
+    const position = path.at(-1);
+    const found = checkpoint === null || path.includes(checkpoint);
+    const won = position === goal && found;
+    const left = budget - (path.length - 1);
+    const available = neighbours(position, size).slice(1);
+    screen.status.textContent = won ? `Flag reached in ${path.length - 1} moves.` : left === 0 ?
+      'Out of moves. Undo a step or start again.' : `${left} ${left === 1 ? 'move' : 'moves'} left${checkpoint === null ? '' : found ? ' · Star found' : ' · Find the star'}`;
+    replaceBoard(grid, ...positions(size * size).map(cell => {
+      const role = cell === position ? ['you are here', '●'] : blocked.has(cell) ? ['stone', '🪨'] : cell === goal ?
+        ['flag', '⚑'] : cell === checkpoint && !found ? ['star', '★'] : path.includes(cell) ? ['visited', '∙'] : ['path', '·'];
+      return tile(`Tile ${cell + 1}, ${role[0]}`, () => { path.push(cell); draw(); }, cell,
+        { visible: cell !== position, disabled: won || !left || blocked.has(cell) || !available.includes(cell), text: role[1] });
+    }));
+    controls.replaceChildren(button('Undo step', () => { path.pop(); draw(); }, { disabled: path.length < 2 || won }),
+      button(won ? 'Play again' : 'Reset trail', reset));
+  }
+
+  function reset() { path = [start]; draw(); }
+  screen.body.append(el('p', {}, checkpoint === null ? 'Tap a tile next to your dot to walk to the flag.' :
+    'Tap a tile next to your dot. Visit the star before finishing at the flag.'), grid, controls);
+  reset();
+  return screen.view;
+}
+
+function slideGame({ entry: { size, tiles: opening } }) {
+  const screen = gameScreen();
+  const grid = el('div', { class: `match-board arcade-grid-${size} arcade-slide`, 'aria-label': 'Sliding number tiles' });
+  let tiles, moves;
+
+  function draw() {
+    const blank = tiles.indexOf(0);
+    const available = neighbours(blank, size).slice(1);
+    const won = orderedTiles(tiles);
+    screen.status.textContent = won ? `All tiles ordered in ${moves} moves.` : `${moves} ${moves === 1 ? 'move' : 'moves'}`;
+    replaceBoard(grid, ...tiles.map((number, cell) => tile(number ? `Tile ${number}, square ${cell + 1}` : `Empty square ${cell + 1}`,
+      () => { [tiles[blank], tiles[cell]] = [tiles[cell], tiles[blank]]; moves++; draw(); }, cell,
+      { visible: number !== 0, disabled: won || !available.includes(cell), text: number ? String(number) : '·' })));
+    resetButton.textContent = won ? 'Play again' : 'Reset tiles';
+  }
+
+  function reset() { tiles = [...opening]; moves = 0; draw(); }
+  const resetButton = button('Reset tiles', reset);
+  screen.body.append(el('p', {}, `Read left to right, top to bottom. Put 1 through ${opening.length - 1} in order, with the empty space last.`),
+    grid, resetButton);
+  reset();
   return screen.view;
 }
 
