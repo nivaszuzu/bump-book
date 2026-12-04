@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 export function serviceUrl(value, name) {
   if (!value) return null;
   let url;
@@ -34,6 +36,10 @@ const units = {
 const calendarKind = { event: 'VEVENT', task: 'VTODO' };
 const calendarComponents = new Set(Object.values(calendarKind));
 const maxServiceBytes = 4 * 1024 * 1024;
+const medicineUid = /^bump-med-([A-Za-z0-9_-]{1,100})-(?:[01]\d|2[0-3])[0-5]\d@bump-book$/;
+const medicineMarker = 'X-BUMP-BOOK-MEDICINE';
+const medicineSchedule = 'X-BUMP-BOOK-SCHEDULE';
+const medicineSyncQueues = new Map();
 
 function dateKey(value) {
   if (typeof value !== 'string' || !/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)) return null;
@@ -66,13 +72,21 @@ function positiveNumber(value) {
   return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
 }
 
-function plannedServings(entry, recipe) {
+function recipeServings(recipe) {
   const yieldText = recipe?.recipeYield ?? recipe?.recipe_yield;
   const servingsInYield = typeof yieldText === 'string' ? /^\s*(\d+(?:\.\d+)?)\s+servings?\s*$/i.exec(yieldText)?.[1] : null;
-  const servings = positiveNumber(recipe?.recipeServings ?? recipe?.recipe_servings) ?? positiveNumber(servingsInYield);
+  return positiveNumber(recipe?.recipeServings ?? recipe?.recipe_servings) ?? positiveNumber(servingsInYield);
+}
+
+function plannedServings(entry, recipe) {
   const scale = positiveNumber(entry.recipeScale ?? entry.recipe_scale ?? 1);
-  const planned = servings * scale;
+  const planned = recipeServings(recipe) * scale;
   return Number.isFinite(planned) && planned > 0 ? Number(planned.toPrecision(12)) : null;
+}
+
+function recipeIdentifier(key) {
+  return typeof key === 'string' && key.length >= 1 && key.length <= 200 &&
+    !/[\/\\\u0000-\u001f]/.test(key) && !['.', '..'].includes(key);
 }
 
 function calendarContent(line) {
@@ -127,6 +141,66 @@ function parseCalendar(ics) {
 
 function calendarText(text = '') {
   return text.replace(/\\([nN\\;,])/g, (_match, escaped) => escaped.toLowerCase() === 'n' ? '\n' : escaped);
+}
+
+function icalText(text) {
+  return text.replaceAll('\\', '\\\\').replace(/[\r\n]+/g, '\\n').replace(/[,;]/g, '\\$&')
+    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '');
+}
+
+function icalFold(line) {
+  let output = '';
+  let size = 0;
+  for (const char of line) {
+    const bytes = Buffer.byteLength(char);
+    if (size + bytes > 75) {
+      output += '\r\n ';
+      size = 1;
+    }
+    output += char;
+    size += bytes;
+  }
+  return output;
+}
+
+function medicineTask({ uid, title, dose, date, time, fingerprint }) {
+  const timed = new Date(`${date}T${time}:00Z`);
+  const icalDate = value => value.toISOString().replace(/[-:]|\.\d{3}/g, '');
+  const due = icalDate(timed).slice(0, -1);
+  const start = icalDate(new Date(+timed - 1000)).slice(0, -1);
+  return [
+    'BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Bump Book//Medicine reminders//EN', 'CALSCALE:GREGORIAN',
+    'BEGIN:VTODO', `UID:${uid}`, `DTSTAMP:${icalDate(new Date())}`, `DTSTART:${start}`, `DUE:${due}`,
+    `SUMMARY:${icalText(title)}`, ...(dose ? [`DESCRIPTION:${icalText(dose)}`] : []),
+    'RRULE:FREQ=DAILY', 'STATUS:NEEDS-ACTION', `${medicineMarker}:TRUE`, `${medicineSchedule}:${fingerprint}`,
+    'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;RELATED=END:PT0M', `DESCRIPTION:${icalText(title)}`,
+    'END:VALARM', 'END:VTODO', 'END:VCALENDAR', '',
+  ].map(icalFold).join('\r\n');
+}
+
+function managedMedicineTask(item, uid) {
+  return item.component === calendarKind.task && !item.fields['RECURRENCE-ID'] &&
+    item.fields.UID?.value === uid && item.fields[medicineMarker]?.value === 'TRUE';
+}
+
+function medicineReminders(planId, plan, RequestError) {
+  const desired = new Map();
+  if (plan?.radicaleReminder !== true || plan.active === false) return desired;
+  const { name, dose, times } = plan;
+  if (plan.id !== planId || !dateKey(plan.date) || typeof name !== 'string' || !name.trim() || !Array.isArray(times) ||
+      !times.length || times.length > 24 || times.some(time => typeof time !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time))) {
+    throw new RequestError(400, 'Save the medicine schedule with a name, start date and valid times.');
+  }
+  const first = dateKey(plan.radicaleStartDate);
+  const date = first && first > plan.date ? first : plan.date;
+  const title = name.trim().slice(0, 160);
+  const strength = typeof dose === 'string' ? dose.trim().slice(0, 120) : '';
+  for (const time of times) {
+    const uid = `bump-med-${planId}-${time.replace(':', '')}@bump-book`;
+    const fingerprint = createHash('sha256').update(JSON.stringify([date, time, title, strength])).digest('hex');
+    desired.set(uid, { uid, date, time, title, dose: strength, fingerprint });
+  }
+  return desired;
 }
 
 function calendarDate(property) {
@@ -270,6 +344,64 @@ export function configuredIntegrations(settings, RequestError) {
     return collection;
   }
 
+  async function readRadicaleCalendar(url) {
+    const response = await serviceFetch(new URL(url), {
+      headers: { Authorization: radicaleAuthorization, Accept: 'text/calendar' },
+    }, 'Radicale');
+    const parsed = parseCalendar(await serviceText(response, 'Radicale'));
+    if (!parsed) throw new RequestError(502, 'Radicale did not return an iCalendar collection. Check its collection URL.');
+    return parsed.items;
+  }
+
+  async function writeMedicineTask(url, uid, task = null) {
+    const previous = await serviceFetch(url, {
+      headers: { Authorization: radicaleAuthorization, Accept: 'text/calendar' },
+    }, 'Radicale', [404]);
+    let preconditions;
+    if (previous.status === 404) {
+      await previous.body?.cancel().catch(() => {});
+      if (!task) return;
+      preconditions = { 'If-None-Match': '*' };
+    } else {
+      const parsed = parseCalendar(await serviceText(previous, 'Radicale'));
+      const original = parsed?.items.find(item => managedMedicineTask(item, uid));
+      const etag = previous.headers.get('etag');
+      if (!original || !etag || parsed.types.some(type => type !== calendarKind.task && type !== 'VTIMEZONE') ||
+          parsed.items.some(item => item.fields.UID?.value !== uid)) {
+        throw new RequestError(409, 'Radicale has a conflicting task. Bump Book left it untouched.');
+      }
+      if (task && original.fields[medicineSchedule]?.value === task.fingerprint) return;
+      preconditions = { 'If-Match': etag };
+    }
+    const response = await serviceFetch(url, {
+      method: task ? 'PUT' : 'DELETE',
+      headers: { Authorization: radicaleAuthorization, ...preconditions, ...(task ? { 'Content-Type': 'text/calendar; charset=utf-8' } : {}) },
+      ...(task ? { body: medicineTask(task) } : {}),
+    }, 'Radicale', [404, 409, 412]);
+    await response.body?.cancel().catch(() => {});
+    if (!response.ok && (task || response.status !== 404)) {
+      throw new RequestError(409, 'A Radicale medicine reminder changed during sync. Try syncing again.');
+    }
+  }
+
+  async function reconcileMedicineReminders(collection, planId, desired) {
+    const calendar = await readRadicaleCalendar(collection);
+    const existing = new Set(calendar.flatMap(item => {
+      const uid = item.fields.UID?.value;
+      return medicineUid.exec(uid)?.[1] === planId && managedMedicineTask(item, uid) ? [uid] : [];
+    }));
+    const apply = async (items) => {
+      for (let index = 0; index < items.length; index += 4) {
+        const results = await Promise.allSettled(items.slice(index, index + 4).map(([uid, task]) =>
+          writeMedicineTask(new URL(encodeURIComponent(uid) + '.ics', collection), uid, task)));
+        const failed = results.find(result => result.status === 'rejected');
+        if (failed) throw failed.reason;
+      }
+    };
+    await apply([...desired]);
+    await apply([...existing].filter(uid => !desired.has(uid)).map(uid => [uid, null]));
+  }
+
   return {
     status,
 
@@ -290,13 +422,31 @@ export function configuredIntegrations(settings, RequestError) {
         .map(item => ({ id: item.id, text: itemText(item), done: item.checked === true }));
     },
 
+    async mealieRecipes(query) {
+      const search = typeof query === 'string' ? query.trim() : '';
+      if (!search || search.length > 200) throw new RequestError(400, 'Enter a recipe name or food to search for.');
+      const payload = await mealieRequest('recipes', { search, page: 1, perPage: 8 });
+      if (!Array.isArray(payload?.items)) throw new RequestError(502, 'Mealie returned an unexpected recipe list.');
+      return payload.items.filter(recipe => recipeIdentifier(recipe?.slug) && typeof recipe.name === 'string' && recipe.name.trim())
+        .slice(0, 8).map(recipe => ({ slug: recipe.slug, name: recipe.name.trim().slice(0, 200) }));
+    },
+
+    async mealieRecipe(slug) {
+      if (!recipeIdentifier(slug)) throw new RequestError(400, 'Choose a valid Mealie recipe.');
+      const recipe = await mealieRequest('recipes/' + encodeURIComponent(slug), {}, [403, 404]);
+      if (!recipe || typeof recipe.name !== 'string' || !recipe.name.trim()) {
+        throw new RequestError(404, 'Mealie no longer has access to that recipe.');
+      }
+      return { slug, name: recipe.name.trim().slice(0, 200), nutrition: recipeNutrition(recipe) };
+    },
+
     async mealiePlan(date) {
       if (!dateKey(date)) throw new RequestError(400, 'Choose a valid meal plan date.');
       const plan = await mealieEntries('mealplans', { start_date: date, end_date: date });
       const entries = plan.filter(entry => entry?.date === date && (typeof entry.id === 'string' || Number.isSafeInteger(entry.id)));
       function recipeKey(entry) {
         const key = entry.recipe?.id || entry.recipeId || entry.recipe_id || entry.recipe?.slug;
-        return typeof key === 'string' && key.length <= 200 && !/[\/\\\u0000-\u001f]/.test(key) && !['.', '..'].includes(key) ? key : null;
+        return recipeIdentifier(key) ? key : null;
       }
       const keys = [...new Set(entries.map(recipeKey).filter(Boolean))];
       const recipes = new Map();
@@ -330,15 +480,7 @@ export function configuredIntegrations(settings, RequestError) {
         collections.set(url.href, [...members, key]);
       }
       const entries = (await Promise.all([...collections].map(async ([url, members]) => {
-        const response = await serviceFetch(new URL(url), {
-          headers: { Authorization: radicaleAuthorization, Accept: 'text/calendar' },
-        }, 'Radicale');
-        const contents = await serviceText(response, 'Radicale');
-        const parsed = parseCalendar(contents);
-        if (!parsed) {
-          throw new RequestError(502, 'Radicale did not return an iCalendar collection. Check its collection URL.');
-        }
-        return parsed.items
+        return (await readRadicaleCalendar(url))
           .filter(item => !item.fields['RECURRENCE-ID'])
           .map(calendarEntry)
           .filter(entry => entry.uid && members.includes(entry.kind));
@@ -349,7 +491,7 @@ export function configuredIntegrations(settings, RequestError) {
 
     async putCalendarEvent(uid, ics, kind = 'event') {
       const collection = radicaleCollection(kind);
-      if (typeof uid !== 'string' || !/^[A-Za-z0-9._@-]{1,160}$/.test(uid)) {
+      if (typeof uid !== 'string' || !/^[A-Za-z0-9._@-]{1,160}$/.test(uid) || medicineUid.test(uid)) {
         throw new RequestError(400, 'The calendar event identifier is invalid.');
       }
       const parsed = typeof ics === 'string' ? parseCalendar(ics) : null;
@@ -372,6 +514,22 @@ export function configuredIntegrations(settings, RequestError) {
       }, 'Radicale', [409, 412]);
       await response.body?.cancel().catch(() => {});
       if (!response.ok) throw new RequestError(409, 'Radicale rejected a conflicting calendar change. Refresh and try again.');
+    },
+
+    async syncMedicineReminders(planId, readPlan) {
+      if (typeof planId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(planId)) {
+        throw new RequestError(400, 'Choose a valid medicine schedule.');
+      }
+      const collection = radicaleCollection('task');
+      const key = JSON.stringify([collection.href, planId]);
+      const previous = medicineSyncQueues.get(key) ?? Promise.resolve();
+      const operation = previous.catch(() => {}).then(async () => {
+        const plan = await readPlan();
+        await reconcileMedicineReminders(collection, planId, medicineReminders(planId, plan, RequestError));
+      });
+      medicineSyncQueues.set(key, operation);
+      try { await operation; }
+      finally { if (medicineSyncQueues.get(key) === operation) medicineSyncQueues.delete(key); }
     },
   };
 }

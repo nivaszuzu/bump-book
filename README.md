@@ -32,7 +32,9 @@ For an optional GitHub Pages demo, set **Settings → Pages → Source** to **Gi
 
 Open `http://SERVER-IP:2549` in your mobile browser and use its **Add to Home Screen** or **Install** action. The browser-only edition can open offline after its first successful visit. The shared journal needs a connection to the server.
 
-Bump Book can show reminder alerts while it is open. Export or sync an appointment or reminder from **Care** for your calendar or task app to handle alerts while Bump Book is closed.
+Use **Timers** to start a shared stopwatch, run a countdown, or schedule a one-time reminder. You can also stop an ongoing walk, workout, activity, kick session, contraction session, feed, or sleep from this screen on another signed-in device. Walking and workout tracking pause when you leave those screens.
+
+On each iPhone, open the HTTPS address in Safari, add Bump Book to the Home Screen, and reopen it from its icon. Under **Timers → Phone notifications**, enable alerts on that device. An alert can appear while the app is closed. Tap it to open Timers and stop a forgotten session. Calendar and medication task alerts depend on the connected calendar or task app. [Web Push on iPhone](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)
 
 For automatic walking distance, open the app over HTTPS and allow location access when you start a walk with GPS. Keep the app visible during the walk. The journal stores the time and estimated distance, and GPS points are discarded. You can also use the stopwatch without GPS or enter a walk manually. Workout sounds and countdown cues are designed to run with the app open.
 
@@ -41,6 +43,8 @@ For automatic walking distance, open the app over HTTPS and allow location acces
 1. Create a Mealie API token for the household that holds the meal plan. Use the address that the Bump Book container on TrueNAS can reach. [Mealie API guide](https://mealie.io/documentation/getting-started/api-usage/)
 2. Sign in to Bump Book and open **Settings → Server integrations → Mealie**. Enter the base URL without `/api` and the API token, then save the connection.
 3. Open **Track → Meals and nutrition** and select the date. Bump Book brings in the scheduled recipes and any recipe nutrition Mealie supplies. Review meal servings and update your logged portion as needed. Open **Set personal daily targets** to enter the goals you want to compare.
+
+When logging a meal by hand, open **Get nutrition from Mealie** inside the meal form. Select a recipe and enter your portion. Available nutrients fill blank fields.
 
 Mealie recipe nutrition is read per serving. Missing values display as unavailable. The upstream standard recipe fields include calories, protein, carbohydrates, fat, and fibre. If you maintain recipe extras for folate, iron, and calcium, use the keys `folate`, `iron`, and `calcium` with explicit units such as `80 µg`, `2 mg`, and `120 mg` per serving. Meal plans and nutrition remain editable in Bump Book. [Mealie nutrition fields](https://github.com/mealie-recipes/mealie/blob/mealie-next/mealie/schema/recipe/recipe_nutrition.py)
 
@@ -51,7 +55,15 @@ Mealie recipe nutrition is read per serving. Missing values display as unavailab
 3. Open **Care → Reminders**. **Send to Radicale** publishes an appointment as a calendar event or a reminder as a task. Send it again after editing to update the same Radicale entry. **Read Radicale calendar** shows records from the connected collections.
 4. On Android, install DAVx⁵ and a supported tasks app such as Tasks.org, jtx Board, or OpenTasks. In DAVx⁵, add your Radicale account using its reachable server URL and your login. Refresh the CalDAV collections, enable the calendar and task list, and run sync. Open your calendar app for events and your tasks app for reminders. [DAVx⁵ accounts](https://manual.davx5.com/accounts_collections.html) · [DAVx⁵ tasks](https://manual.davx5.com/tasks_notes.html)
 
+For medication, edit a schedule under **Track → Supplements and medication** and set **Daily task reminders** to **Send to Radicale Tasks**. Each scheduled time gets a recurring daily task. Edit times or switch off reminders from that same screen.
+
 The self-hosted app saves these settings on the server separately from the journal, so the JSON journal export excludes credentials. TrueNAS dataset snapshots include the settings. Existing environment variable settings act as defaults until a connection is saved in the app. Resetting a saved connection restores those defaults if present. Use the HTTPS app address when entering credentials remotely.
+
+## Connect Immich photos and videos
+
+In Immich, create an API key with **asset.read** and **asset.view**. In Bump Book, open **Settings → Immich photos and videos** and enter the Immich server address that the TrueNAS Bump Book container can reach, along with the key. Save and test the connection. Use **Choose from Immich** alongside the photo field to browse by date and attach photos or videos.
+
+Immich attachments stay in Immich and are loaded through Bump Book when you view or print an entry. Journal exports keep the attachment references. Keep Immich backups with your journal backups to preserve the linked originals. Device photo uploads are embedded in the journal.
 
 ## Print a gift book
 

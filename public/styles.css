@@ -33,7 +33,7 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .topbar-inner { max-width: 1480px; margin: auto; display: flex; align-items: center; justify-content: space-between; min-height: 72px; padding: .75rem clamp(1rem, 4vw, 3.15rem); gap: 1rem; }
 .brand { display: inline-flex; align-items: center; gap: .72rem; color: var(--ink); text-decoration: none; font-size: clamp(1.02rem, 2.7vw, 1.24rem); font-weight: 750; white-space: nowrap; }
 .brand img, .login-card img { border-radius: .95rem; }
-.topbar-actions { display: flex; align-items: center; gap: 1rem; }
+.topbar-actions { display: flex; align-items: center; gap: clamp(.35rem, 1.5vw, 1rem); }
 .button.icon-button { display: grid; place-items: center; padding: 0; min-width: 44px; width: 44px; min-height: 44px; font-size: 1.4rem; }
 .layout { display: grid; grid-template-columns: 196px minmax(0, 1fr); max-width: 1480px; margin: 0 auto; min-height: calc(100vh - 72px); }
 .sidebar { display: flex; flex-direction: column; justify-content: space-between; align-self: stretch; border-right: 1px solid var(--border); padding: 2rem 1rem 1.5rem 1.3rem; }

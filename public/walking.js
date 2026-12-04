@@ -85,6 +85,7 @@ export function renderWalking(ctx) {
   const finishButton = button('Finish walk', finish);
   const discardButton = button('Discard walk', () => {
     if (!session || !confirm('Discard this unfinished walk?')) return;
+    shared?.control('stop');
     stopWatch();
     releaseScreen();
     session = undefined;
@@ -117,6 +118,7 @@ export function renderWalking(ctx) {
   let saving = false;
   let screenLock = null;
   let screenRequest = 0;
+  const shared = ctx.linkTimer?.('walking', 'Walking stopwatch', timer => finish(timer), ctx.whileVisible);
 
   function releaseScreen() {
     screenRequest++;
@@ -265,6 +267,7 @@ export function renderWalking(ctx) {
       feedback.textContent = '';
     }
     session = { date: dateKey(), elapsedMs: 0, started: null, meters: 0, hasDistance: false, gps };
+    shared?.start();
     resume();
   }
 
@@ -273,6 +276,7 @@ export function renderWalking(ctx) {
     session.elapsedMs = elapsedMs();
     session.started = null;
     session.notice = message;
+    shared?.control('pause');
     stopWatch();
     releaseScreen();
     draw();
@@ -282,16 +286,23 @@ export function renderWalking(ctx) {
     if (!session || session.started !== null || session.elapsedMs >= maxSeconds * 1000 || document.hidden) return;
     session.started = performance.now();
     session.notice = session.gps ? 'Waiting for GPS. Keep this screen open.' : 'Stopwatch running.';
+    shared?.control('resume');
     if (session.gps) startWatch();
     requestScreen();
     draw();
     pauseButton.focus({ preventScroll: true });
   }
 
-  function finish() {
+  function finish(remoteTimer) {
     if (!session) return;
-    const durationSeconds = Math.floor(elapsedMs() / 1000);
-    if (!durationSeconds) { ctx.notify('Track at least one second before finishing the walk.'); return; }
+    const elapsed = elapsedMs();
+    const remotelyStopped = remoteTimer?.status === 'stopped';
+    const durationSeconds = Math.floor((remotelyStopped ? Math.min(elapsed, remoteTimer.elapsedMs) : elapsed) / 1000);
+    if (!durationSeconds && !remotelyStopped) {
+      ctx.notify('Track at least one second before finishing the walk.');
+      return;
+    }
+    if (!remotelyStopped) shared?.control('stop');
     review = { date: session.date, durationSeconds, distanceKm: sessionDistance(session) };
     stopWatch();
     releaseScreen();
@@ -300,9 +311,10 @@ export function renderWalking(ctx) {
     minutes.value = Math.floor(review.durationSeconds / 60);
     seconds.value = review.durationSeconds % 60;
     km.value = review.distanceKm ?? '';
-    feedback.textContent = 'Walk finished. Check the time and distance before saving.';
+    feedback.textContent = remotelyStopped ? 'Walk stopped from another device. Check the time and distance before saving.'
+      : 'Walk finished. Check the time and distance before saving.';
     draw();
-    save.focus();
+    if (!remotelyStopped) save.focus();
   }
 
   async function saveWalk(event) {

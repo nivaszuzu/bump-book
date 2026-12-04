@@ -104,9 +104,23 @@ function validTime(value) {
     Number.isFinite(Date.parse(value));
 }
 
+function validImmichMedia(assets) {
+  if (!Array.isArray(assets) || assets.length > 8) return false;
+  const ids = new Set();
+  return assets.every(asset => {
+    if (!map(asset) || Object.keys(asset).length !== 4 || typeof asset.id !== 'string' ||
+        !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(asset.id) ||
+        !['IMAGE', 'VIDEO'].includes(asset.type) || typeof asset.name !== 'string' ||
+        !asset.name.trim() || asset.name.length > 180 || (asset.date !== '' && dateOrdinal(asset.date) === null) ||
+        ids.has(asset.id.toLowerCase())) return false;
+    ids.add(asset.id.toLowerCase());
+    return true;
+  });
+}
+
 function checkRecord(record) {
   for (const [name, value] of Object.entries(record)) {
-    if (name !== 'events' && !(record.kind === 'supplement-plan' && name === 'times') && value !== null && typeof value === 'object') {
+    if (!['events', 'immichMedia'].includes(name) && !(record.kind === 'supplement-plan' && name === 'times') && value !== null && typeof value === 'object') {
       throw new Error('A record contains an invalid field.');
     }
   }
@@ -123,6 +137,9 @@ function checkRecord(record) {
   if (record.photo !== undefined &&
       (typeof record.photo !== 'string' || !/^data:image\/(?:jpeg|png|webp);base64,/.test(record.photo))) {
     throw new Error('A record contains an invalid photo.');
+  }
+  if (record.immichMedia !== undefined && !validImmichMedia(record.immichMedia)) {
+    throw new Error('A record contains invalid Immich attachments.');
   }
   if (record.events !== undefined) {
     if (!Array.isArray(record.events)) throw new Error('A timing session contains invalid events.');

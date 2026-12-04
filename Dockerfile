@@ -4,9 +4,11 @@ WORKDIR /app
 ENV NODE_ENV=production PORT=8080 BLOOM_DATA_DIR=/data
 
 RUN mkdir /data && chown node:node /data && chmod 700 /data
-COPY server.mjs integrations.mjs integration-settings.mjs ./
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
+COPY server.mjs integrations.mjs integration-settings.mjs immich.mjs timer-service.mjs ./
 COPY public/ ./public/
-RUN node --check server.mjs && node --check integrations.mjs && node --check integration-settings.mjs
+RUN node --check server.mjs && node --check integrations.mjs && node --check integration-settings.mjs && node --check immich.mjs && node --check timer-service.mjs
 
 USER node
 EXPOSE 8080

@@ -7,6 +7,8 @@ import { renderPregnancyDate } from './learn.js';
 import { renderPrenatalExercise } from './prenatal.js';
 import { renderArcade } from './arcade.js';
 import { isWalk, renderWalking } from './walking.js';
+import { renderImmichSettings } from './immich.js';
+import { createTimerController, phoneNotifications, renderTimers } from './timers.js';
 
 const root = document.querySelector('#main');
 const scrollPane = root.closest('.layout');
@@ -36,10 +38,30 @@ let writeQueue = Promise.resolve();
 let expirationMessage = '';
 let activityElapsed = 0;
 let activityStarted = 0;
+let journalRefreshPending = false;
 let editingActivityId;
 let homeDate;
 const cleanups = new Set();
 const reminded = new Set();
+const timers = createTimerController({ request, notify, onJournal: refreshTimedJournal, onExpired: expireSession, mode: () => mode });
+
+function refreshTimedJournal(snapshot) {
+  if (mode !== 'server' || !['baby', 'kicks'].includes(page()) || snapshot.journalRevision <= revision ||
+      journalRefreshPending || document.activeElement?.closest('form')) return;
+  const kinds = page() === 'baby' ? ['baby-feed', 'baby-sleep'] : ['kick-session', 'contraction-session'];
+  const labels = page() === 'baby' ? ['Baby feeding', 'Baby sleep'] : ['Kick session', 'Contraction session'];
+  const opened = state.records.filter(row => kinds.includes(row.kind) && row.startedAt && !row.endedAt);
+  const remote = new Set(snapshot.timers.filter(timer => timer.journal && labels.includes(timer.label)).map(timer => timer.id));
+  if (opened.length === remote.size && opened.every(row => remote.has(row.id))) return;
+  journalRefreshPending = true;
+  const refresh = writeQueue.then(async () => {
+    if (mode !== 'server' || snapshot.journalRevision <= revision) return;
+    await loadServerState();
+    if (['baby', 'kicks'].includes(page())) render();
+  }).catch(error => { if (error.status === 401) expireSession(); });
+  writeQueue = refresh;
+  refresh.finally(() => { journalRefreshPending = false; });
+}
 
 function notify(message) {
   window.clearTimeout(toastTimer);
@@ -52,6 +74,7 @@ function expireSession() {
   expirationMessage = 'Your session ended. Sign in again to continue.';
   state = blankState();
   mode = 'locked';
+  timers.reset();
   render();
 }
 
@@ -162,7 +185,7 @@ function commit(mutator, { retry = true } = {}) {
 function page() {
   if (location.hash === '#movement?activity') return 'walking';
   const value = location.hash.slice(1).split('?')[0];
-  return ['today', 'track', 'checkin', 'kicks', 'food', 'supplements', 'movement', 'walking', 'memories', 'plan', 'care', 'weight', 'arcade', 'baby', 'settings'].includes(value) ? value : 'today';
+  return ['today', 'track', 'checkin', 'kicks', 'food', 'supplements', 'movement', 'walking', 'memories', 'plan', 'care', 'weight', 'arcade', 'baby', 'settings', 'timers'].includes(value) ? value : 'today';
 }
 
 function go(route) {
@@ -185,7 +208,13 @@ function menu(current) {
   sidebar.replaceChildren(nav('Main navigation', false), el('div', { class: 'mode-label' },
     el('span', { class: 'mode-dot', 'aria-hidden': 'true' }), mode === 'server' ? 'Private server' : 'On this device'));
   mobile.replaceChildren(...nav('Main navigation', true).children);
+  const timerLink = el('a', { class: 'button', href: '#timers', 'aria-current': current === 'timers' ? 'page' : undefined }, 'Timers');
+  if (mode === 'server') timers.listen(snapshot => {
+    const active = snapshot?.timers.filter(timer => !['stopped', 'finished'].includes(timer.status)).length || 0;
+    timerLink.textContent = active ? `Timers (${active})` : 'Timers';
+  }, cleanup => cleanups.add(cleanup));
   actions.replaceChildren(el('span', { class: 'mode-label top-mode' }, mode === 'server' ? 'Private server' : 'On this device'),
+    timerLink,
     el('a', { class: 'button icon-button', href: '#settings', 'aria-label': 'Settings' }, '⚙'));
 }
 
@@ -238,6 +267,10 @@ function newbornMilestone() {
 
 function routeButton(label, route, props = {}) {
   return el('a', { class: 'button', href: `#${route}`, ...props }, label);
+}
+
+function timerShortcut(label) {
+  return el('a', { class: 'button', href: `#timers?name=${encodeURIComponent(label)}` }, 'Timers & reminders');
 }
 
 function home() {
@@ -324,6 +357,16 @@ function movement() {
   const minutes = input('minutes', 'number', edited?.minutes ?? '', { min: 1, max: 1440, required: true });
   const clock = el('output', { class: 'pill', 'aria-label': 'Elapsed time' });
   const elapsed = () => activityElapsed + (activityStarted ? Date.now() - activityStarted : 0);
+  const shared = timers.link('activity', 'Activity stopwatch', () => {
+    activityElapsed = elapsed();
+    activityStarted = 0;
+    toggle.textContent = 'Start timer';
+    updateClock();
+    if (activityElapsed > 0 && !minutes.value) {
+      minutes.value = Math.min(1440, Math.max(1, Math.round(activityElapsed / 60_000)));
+    }
+    notify('Activity stopwatch stopped on another device.');
+  }, cleanup => cleanups.add(cleanup));
   const updateClock = () => {
     const seconds = Math.floor(elapsed() / 1000);
     clock.textContent = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
@@ -332,7 +375,12 @@ function movement() {
     if (activityStarted) {
       activityElapsed = elapsed();
       activityStarted = 0;
-    } else activityStarted = Date.now();
+      shared.control('pause');
+    } else {
+      activityStarted = Date.now();
+      shared.start();
+      shared.control('resume');
+    }
     toggle.textContent = activityStarted ? 'Pause' : 'Resume';
     updateClock();
   });
@@ -352,6 +400,7 @@ function movement() {
       if (edited) draft.records = draft.records.map(item => item.id === edited.id ? record : item);
       else draft.records.push(record);
     })) {
+      shared.control('stop');
       activityElapsed = 0;
       activityStarted = 0;
       if (page() === 'movement') render();
@@ -369,6 +418,7 @@ function movement() {
         else notify('Start the timer before using elapsed time.');
       }),
       button('Reset timer', () => {
+        shared.control('stop');
         activityElapsed = 0;
         activityStarted = 0;
         toggle.textContent = 'Start timer';
@@ -556,7 +606,8 @@ function settings() {
     'Records are stored in this browser. Export backups if you use this journal on another device or change its address.';
   root.append(heading('Settings', 'Manage your profile, backups, and device access.'),
     mode === 'server' ? serverIntegrationSettings() : card('Server integrations',
-      el('p', { class: 'muted' }, 'Open your self-hosted Bump Book address and sign in to connect Mealie or Radicale.')),
+      el('p', { class: 'muted' }, 'Open your self-hosted Bump Book address and sign in to connect Mealie, Radicale, or Immich.')),
+    mode === 'server' ? renderImmichSettings({ request }) : null,
     card('Profile and dates', profileForm()),
     card('Backups', el('p', { class: 'muted' }, access),
       el('p', { class: 'muted' }, 'Exports contain your journal and photos. Keep the file somewhere private.'),
@@ -568,16 +619,18 @@ function settings() {
     card('Mobile and calendar',
       el('p', { class: 'muted' }, 'Add Bump Book to your home screen from your browser. Calendar and task alerts are available in compatible apps after sync.'),
       installation ? button('Install Bump Book', async () => { await installation.prompt(); installation = null; render(); }) : null,
-      'Notification' in window ? button('Enable reminders while Bump Book is open', async () => {
+      mode !== 'server' && 'Notification' in window ? button('Enable reminders while Bump Book is open', async () => {
         const permission = await Notification.requestPermission();
         notify(permission === 'granted' ? 'Open-app reminders are enabled.' : 'Browser notifications are unavailable. You can still add reminders to your calendar.');
       }) : null),
+    mode === 'server' ? phoneNotifications({ server: true, request }) : null,
     mode === 'server' ? card('Server access', button('Sign out', async () => {
       try {
         await writeQueue;
         await request('/api/logout', { method: 'POST', body: {} });
         state = blankState();
         mode = 'locked';
+        timers.reset();
         render();
       } catch (error) { notify(error.message); }
     })) : null);
@@ -636,19 +689,27 @@ function render() {
   const current = page();
   menu(current);
   const ctx = { root, state, commit, rerender: render, notify, request, server: mode === 'server', integrations,
-    whileVisible: cleanup => cleanups.add(cleanup), go, selectedDate: homeDate };
+    whileVisible: cleanup => cleanups.add(cleanup), go, selectedDate: homeDate, linkTimer: timers.link };
+  if (ctx.server) timers.poll();
   try {
     if (current === 'today') home();
     else if (current === 'settings') settings();
+    else if (current === 'timers') {
+      const name = new URLSearchParams(location.hash.split('?')[1]).get('name')?.slice(0, 100);
+      root.append(heading('Timers', 'See and stop shared timers from either phone.'));
+      renderTimers(ctx, timers, name);
+    }
     else if (current === 'track') trackMenu();
     else if (current === 'movement') {
       root.append(heading('Exercise and rest', '', el('div', { class: 'actions' },
-        routeButton('Daily walking', 'walking'), routeButton('All logs', 'track'))));
+        routeButton('Daily walking', 'walking'), routeButton('All logs', 'track'),
+        ctx.server ? timerShortcut('Exercise') : null)));
       renderPrenatalExercise(ctx, homeDate);
       movement();
     } else if (current === 'walking') {
       root.append(heading('Daily walking', 'Time your walk and review your distance.', el('div', { class: 'actions' },
-        routeButton('Prenatal exercise', 'movement'), routeButton('All logs', 'track'))));
+        routeButton('Prenatal exercise', 'movement'), routeButton('All logs', 'track'),
+        ctx.server ? timerShortcut('Walk') : null)));
       renderWalking(ctx);
     } else {
       const titles = {
@@ -664,8 +725,11 @@ function render() {
         baby: ['Baby tracker', 'Record feeds, sleep, diapers, measurements, and milestones.'],
       };
       const logPage = ['checkin', 'kicks', 'food', 'supplements'].includes(current);
+      const timerName = { kicks: 'Movement check-in', baby: 'Baby care', supplements: 'Medication reminder', care: 'Care reminder', plan: 'Planning reminder' }[current];
       const panel = el('div', { class: 'stack' });
-      root.append(heading(...titles[current], logPage ? routeButton('All logs', 'track') : null), panel);
+      root.append(heading(...titles[current], el('div', { class: 'actions' },
+        logPage ? routeButton('All logs', 'track') : null,
+        ctx.server && timerName ? timerShortcut(timerName) : null)), panel);
       ctx.root = panel;
       if (current === 'memories') renderMemories(ctx);
       else if (current === 'plan') renderPlan(ctx);
@@ -708,6 +772,9 @@ window.addEventListener('hashchange', () => {
   root.focus({ preventScroll: true });
   scrollPane.scrollTop = 0;
   window.scrollTo(0, 0);
+});
+if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', event => {
+  if (event.data?.type === 'open-bloom-page' && ['care', 'timers'].includes(event.data.page)) go(event.data.page);
 });
 document.querySelector('.skip-link').addEventListener('click', event => {
   event.preventDefault();

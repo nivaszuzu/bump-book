@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { readIntegrationEnvironment } from './integrations.mjs';
 import { createIntegrationSettings } from './integration-settings.mjs';
+import { createImmich } from './immich.mjs';
+import { createSharedTimers } from './timer-service.mjs';
 
 const scrypt = promisify(deriveKey);
 const maxStateBytes = 40 * 1024 * 1024;
@@ -17,7 +19,7 @@ const maxLoginAttempts = 8;
 const requestsByAddress = new Map();
 const sessions = new Map();
 const securityHeaders = {
-  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
   'Cross-Origin-Resource-Policy': 'same-origin',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=(self)',
   'Referrer-Policy': 'same-origin',
@@ -78,9 +80,35 @@ await access(dataDir, constants.R_OK | constants.W_OK).catch(() => {
 });
 const stateFile = path.join(dataDir, 'state.json');
 const integrationSettings = await createIntegrationSettings(dataDir, await readIntegrationEnvironment(readSecret), RequestError);
+const immich = await createImmich(dataDir, RequestError);
 let record = await loadRecord();
 let saveQueue = Promise.resolve();
 let pendingSaves = 0;
+const journalTimerLabels = new Map([
+  ['kick-session', 'Kick session'],
+  ['contraction-session', 'Contraction session'],
+  ['baby-feed', 'Baby feeding'],
+  ['baby-sleep', 'Baby sleep'],
+]);
+const timerService = await createSharedTimers(dataDir, RequestError, { getJournalTimers: journalTimers, publicOrigin });
+
+function journalTimers() {
+  const rows = record.data?.records;
+  if (!Array.isArray(rows)) return [];
+  return rows.filter(row => journalTimerLabels.has(row?.kind) && typeof row.id === 'string' &&
+    !row.endedAt && typeof row.startedAt === 'string' && Number.isFinite(Date.parse(row.startedAt)))
+    .map(row => ({
+      id: row.id, label: journalTimerLabels.get(row.kind), mode: 'stopwatch',
+      status: 'running', startedAt: Date.parse(row.startedAt), journal: true, remindAfterMinutes: 30,
+    }));
+}
+
+function timerSnapshot(snapshot = timerService.snapshot()) {
+  const active = journalTimers();
+  return { ...snapshot, journalRevision: record.revision, timers: [
+    ...snapshot.timers, ...active.map(timer => ({ ...timer, elapsedMs: Math.max(0, snapshot.serverNow - timer.startedAt) })),
+  ] };
+}
 
 function isRecordObject(value) {
   return !!value && typeof value === 'object' && !Array.isArray(value);
@@ -114,6 +142,42 @@ async function persist(next) {
   } finally {
     await unlink(temporary).catch(() => {});
   }
+}
+
+async function withSaveLock(task) {
+  if (pendingSaves >= 4) throw new RequestError(503, 'Several saves are in progress. Retry in a moment.');
+  const previousSave = saveQueue;
+  let finishSave;
+  saveQueue = new Promise(resolve => { finishSave = resolve; });
+  pendingSaves++;
+  try {
+    await previousSave;
+    return await task();
+  } finally {
+    pendingSaves--;
+    finishSave();
+  }
+}
+
+async function endJournalTimer(id) {
+  if (typeof id !== 'string' || id.length > 150) throw new RequestError(400, 'Invalid timer.');
+  return withSaveLock(async () => {
+    if (journalTimers().some(timer => timer.id === id)) {
+      const now = new Date().toISOString();
+      const records = record.data.records.map(row => {
+        if (row?.id !== id || !journalTimerLabels.has(row.kind) || row.endedAt) return row;
+        const endedAt = now < row.startedAt ? row.startedAt : now;
+        const next = { ...row, endedAt };
+        if (row.kind === 'contraction-session' && Array.isArray(row.events)) {
+          next.events = row.events.map(event => !event || typeof event !== 'object' || event.endedAt
+            ? event : { ...event, endedAt: endedAt < event.startedAt ? event.startedAt : endedAt });
+        }
+        return next;
+      });
+      await persist({ revision: record.revision + 1, data: { ...record.data, records } });
+    }
+    return timerSnapshot();
+  });
 }
 
 function json(res, status, body, extraHeaders = {}) {
@@ -273,15 +337,37 @@ async function route(req, res) {
     const body = await readJson(req, 32 * 1024);
     return json(res, 200, await integrationSettings.update(body));
   }
+  if (pathname === '/api/immich/settings' && req.method === 'GET') return json(res, 200, immich.settings());
+  if (pathname === '/api/immich/settings' && req.method === 'PUT') {
+    return json(res, 200, await immich.configure(await readJson(req, 8192)));
+  }
+  if (pathname === '/api/immich/timeline' && req.method === 'GET') {
+    return json(res, 200, await immich.timeline(url.searchParams));
+  }
+  if (pathname === '/api/immich/media' && ['GET', 'HEAD'].includes(req.method)) {
+    return immich.media(req, res, url.searchParams, securityHeaders);
+  }
+  if (pathname === '/api/timers' && req.method === 'GET') return json(res, 200, timerSnapshot());
+  if (pathname === '/api/timers' && req.method === 'POST') {
+    return json(res, 200, timerSnapshot(await timerService.start(await readJson(req, 8192))));
+  }
+  if (pathname === '/api/timers/control' && req.method === 'POST') {
+    const { id, action, journal } = await readJson(req, 8192) || {};
+    if (journal === true) {
+      if (action !== 'stop') throw new RequestError(400, 'Logged sessions can only be stopped here.');
+      return json(res, 200, await endJournalTimer(id));
+    }
+    return json(res, 200, timerSnapshot(await timerService.control({ id, action })));
+  }
+  if (pathname === '/api/timers/push' && ['POST', 'DELETE'].includes(req.method)) {
+    const subscription = await readJson(req, 8192);
+    return json(res, 200, await (req.method === 'POST'
+      ? timerService.subscribe(subscription) : timerService.unsubscribe(subscription)));
+  }
   if (pathname === '/api/state' && req.method === 'GET') return json(res, 200, record);
   if (pathname === '/api/state' && req.method === 'PUT') {
     if (pendingSaves >= 4) return json(res, 503, { error: 'Several saves are in progress. Retry in a moment.' }, { 'Retry-After': 1, Connection: 'close' });
-    const previousSave = saveQueue;
-    let finishSave;
-    saveQueue = new Promise(resolve => { finishSave = resolve; });
-    pendingSaves++;
-    try {
-      await previousSave;
+    return withSaveLock(async () => {
       const { revision, data } = await readJson(req, maxStateBytes);
       if (!Number.isSafeInteger(revision) || revision < 0 || !isRecordObject(data)) {
         throw new RequestError(400, 'Supply a revision number and a data object.');
@@ -292,10 +378,7 @@ async function route(req, res) {
       const next = { revision: revision + 1, data };
       await persist(next);
       return json(res, 200, next);
-    } finally {
-      pendingSaves--;
-      finishSave();
-    }
+    });
   }
   if (pathname === '/api/mealie/lists' && req.method === 'GET') {
     return json(res, 200, { lists: await integrations.mealieLists() });
@@ -306,12 +389,26 @@ async function route(req, res) {
   if (pathname === '/api/mealie/plan' && req.method === 'GET') {
     return json(res, 200, { entries: await integrations.mealiePlan(url.searchParams.get('date')) });
   }
+  if (pathname === '/api/mealie/recipes' && req.method === 'GET') {
+    if (url.searchParams.has('slug')) {
+      return json(res, 200, { recipe: await integrations.mealieRecipe(url.searchParams.get('slug')) });
+    }
+    return json(res, 200, { recipes: await integrations.mealieRecipes(url.searchParams.get('q')) });
+  }
   if (pathname === '/api/radicale/calendar' && req.method === 'GET') {
     return json(res, 200, { entries: await integrations.radicaleCalendar(url.searchParams.get('kind')) });
   }
   if (pathname === '/api/radicale/events' && req.method === 'POST') {
     const { uid, ics, kind } = await readJson(req, 256 * 1024);
     await integrations.putCalendarEvent(uid, ics, kind);
+    return json(res, 200, { ok: true });
+  }
+  if (pathname === '/api/radicale/medicine-reminder' && req.method === 'POST') {
+    const { planId } = await readJson(req, 8192) || {};
+    await integrations.syncMedicineReminders(planId, () => {
+      const rows = record.data?.records;
+      return Array.isArray(rows) ? rows.find(row => row?.kind === 'supplement-plan' && row.id === planId) : null;
+    });
     return json(res, 200, { ok: true });
   }
   throw new RequestError(404, 'Endpoint not found.');
@@ -329,6 +426,7 @@ export const server = createServer({ requestTimeout: 60_000, headersTimeout: 15_
     json(res, 500, { error: 'The server could not complete the request.' });
   });
 });
+server.on('close', () => timerService.close());
 
 if (import.meta.main) {
   server.listen(port, process.env.BLOOM_HOST || '0.0.0.0', () => {

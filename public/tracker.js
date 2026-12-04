@@ -130,6 +130,7 @@ function recordPanel(ctx, definition) {
         edit(entry ?? { date: event.target.value }, true);
       });
     }
+    definition.enhanceForm?.(form, record);
     editor.replaceChildren(form, ...(record.id && !byDate ? [button('Cancel editing', resetEditor)] : []));
     if (record.id && !byDate) {
       editor.scrollIntoView({ block: 'nearest' });
@@ -279,20 +280,96 @@ function renderSupplements(ctx) {
     showDay();
   });
   showDay();
-  const schedule = recordPanel(ctx, {
-    kind: 'supplement-plan', title: 'Supplement regimen', submit: 'Save schedule',
-    hint: 'Add each tablet separately and enter the times you want on your daily checklist.',
-    fields: (record) => [supplementName(record), supplementDose(record),
+  const scheduleEditor = el('div', { className: 'stack' });
+  const canSync = ctx.integrations?.radicaleTasks === true;
+  const busy = new Set();
+
+  async function syncSchedule(plan) {
+    if (busy.has(plan.id)) return false;
+    if (!canSync) {
+      ctx.notify?.('Connect Radicale Tasks in Settings → Server integrations to sync this schedule.');
+      return false;
+    }
+    busy.add(plan.id);
+    try {
+      await ctx.request('/api/radicale/medicine-reminder', { method: 'POST', body: { planId: plan.id } });
+      if (plan.radicaleSyncPending && !await ctx.commit((draft) => {
+        const index = draft.records.findIndex((current) => current.id === plan.id);
+        if (index === -1 || draft.records[index].radicaleSyncRevision !== plan.radicaleSyncRevision) return;
+        if (plan.radicaleDeletePending) draft.records.splice(index, 1);
+        else draft.records[index].radicaleSyncPending = false;
+      })) return false;
+      ctx.notify?.(plan.radicaleDeletePending ? 'Schedule and its task reminders deleted.'
+        : plan.radicaleReminder && plan.active !== false ? 'Medicine reminders synced to Radicale Tasks.' : 'Medicine reminders removed from Radicale Tasks.');
+      return true;
+    } catch (error) {
+      ctx.notify?.(error.message || 'Could not sync medicine reminders. Try again from the schedule.');
+      return false;
+    } finally {
+      busy.delete(plan.id);
+    }
+  }
+
+  function editSchedule(record = {}) {
+    const form = formNode([supplementName(record), supplementDose(record),
       field('Schedule starts', input('date', 'date', record.date || dateKey(), { required: true })),
       field('Schedule status', select('active', [['active', 'Active'], ['paused', 'Paused']], record.active === false ? 'paused' : 'active')),
-      timeInputs(list(record.times)), field('Notes', note('notes', record.notes))],
-    parse(values) {
+      ...(canSync || record.radicaleReminder ? [field('Daily task reminders',
+        select('radicaleReminder', [['off', 'Off'], ['radicale', 'Send to Radicale Tasks']], record.radicaleReminder ? 'radicale' : 'off'),
+        'Creates one daily task with the tablet name and dose for each scheduled time. Your task app controls alerts.')] : []),
+      timeInputs(list(record.times)), field('Notes', note('notes', record.notes))], record.id ? 'Save changes' : 'Save schedule', async (values) => {
       const times = [...new Set(Object.entries(values).filter(([field, value]) => field.startsWith('planTime_') && validClock(value)).map(([, time]) => time))].sort();
-      return { date: values.date, name: values.name, dose: values.dose, active: values.active === 'active', times, notes: values.notes };
-    },
-    validate: (record) => record.times.length ? '' : 'Choose at least one daily time.',
-    label: (record) => record.name, details: (record) => [record.dose, record.times.join(', '), record.active === false ? 'Paused' : 'Active'],
-  });
+      if (!times.length) return 'Choose at least one daily time.';
+      const { date, name, dose, notes } = values;
+      const active = values.active === 'active';
+      const radicaleReminder = values.radicaleReminder === 'radicale';
+      const radicaleSyncRevision = uid();
+      let updated;
+      const saved = await ctx.commit((draft) => {
+        const previous = record.id ? draft.records.find((item) => item.id === record.id) : null;
+        if (record.id && !previous) throw new Error('This medicine schedule was removed on another device.');
+        const radicaleSyncPending = Boolean(radicaleReminder || previous?.radicaleReminder || previous?.radicaleSyncPending);
+        const data = { date, name, dose, active, times, notes, radicaleReminder, radicaleSyncPending, radicaleSyncRevision, radicaleDeletePending: false,
+          radicaleStartDate: radicaleReminder ? previous?.radicaleStartDate || today : '' };
+        updated = previous ? Object.assign(previous, data) : createRecord(draft, 'supplement-plan', data);
+      });
+      if (saved && updated.radicaleSyncPending) await syncSchedule(updated);
+    });
+    scheduleEditor.replaceChildren(form, ...(record.id ? [button('Cancel editing', () => editSchedule())] : []));
+    if (record.id) {
+      scheduleEditor.scrollIntoView({ block: 'nearest' });
+      form.elements.name.focus({ preventScroll: true });
+    }
+  }
+  async function deleteSchedule(plan) {
+    if (!window.confirm('Delete this schedule? Recorded doses stay in the journal.')) return;
+    const radicaleSyncRevision = uid();
+    let updated;
+    const saved = await ctx.commit((draft) => {
+      const index = draft.records.findIndex((item) => item.id === plan.id);
+      if (index === -1) return;
+      const current = draft.records[index];
+      if (current.radicaleSyncRevision !== plan.radicaleSyncRevision) throw new Error('This schedule changed on another device. Try again.');
+      if (!current.radicaleReminder && !current.radicaleSyncPending) draft.records.splice(index, 1);
+      else updated = Object.assign(current, { active: false, radicaleReminder: false,
+        radicaleSyncPending: true, radicaleSyncRevision, radicaleDeletePending: true });
+    });
+    if (saved && updated) await syncSchedule(updated);
+  }
+  editSchedule();
+  const schedule = card('Supplement regimen',
+    el('p', { className: 'muted' }, 'Add each tablet separately and enter the times you want on your daily checklist.'),
+    ctx.server && !canSync ? el('p', { className: 'muted' }, 'To send medicine reminders to your task app, connect Radicale Tasks in ',
+      el('a', { href: '#settings' }, 'Settings → Server integrations'), '.') : null,
+    scheduleEditor,
+    ...plans.map((plan) => recordRow(plan, plan.name, [plan.dose, plan.times.join(', '), plan.active === false ? 'Paused' : 'Active',
+      plan.radicaleDeletePending ? 'Deletion pending task sync' : plan.radicaleSyncPending ? 'Task sync pending'
+        : plan.radicaleReminder && plan.active !== false ? 'Task reminders on' : null], [
+      button('Edit', () => editSchedule(plan)),
+      canSync && (plan.radicaleReminder || plan.radicaleSyncPending) ? button(plan.radicaleSyncPending ? 'Retry task sync' : 'Sync tasks', () => syncSchedule(plan)) : null,
+      button('Delete', () => deleteSchedule(plan), { className: 'danger' }),
+    ])),
+    plans.length ? null : el('p', { className: 'muted' }, 'No schedules yet.'));
   const history = card('Dose history', doses.length ? el('details', {}, el('summary', {}, `View ${doses.length} recorded ${doses.length === 1 ? 'dose' : 'doses'}`),
     ...doses.map((record) => recordRow(record, record.name, recordDetails(record), [
       button('Edit dose', () => editDose(null, record.scheduledTime, record)),
@@ -493,11 +570,98 @@ const nutrientKeys = nutrientFields.map(([key]) => key);
 let foodDay = '';
 let lastCalendarDay = '';
 
+function addMealieNutrition(ctx, form, record) {
+  if (!ctx.integrations?.mealie || record.source === 'mealie') return;
+  const query = input(undefined, 'search', record.name ?? '', { maxlength: 200, placeholder: 'e.g. lentil soup' });
+  const source = input('nutritionRecipe', 'hidden', record.nutritionRecipe ?? '');
+  const results = el('div', { className: 'stack' });
+  const status = el('p', { className: 'muted', role: 'status' });
+  const search = button('Search recipes', searchRecipes);
+
+  async function copyNutrition(slug, use) {
+    if (source.value && source.value !== slug) {
+      status.textContent = 'This entry already has nutrition from a different recipe. Add a new food to use another recipe.';
+      return;
+    }
+    use.disabled = true;
+    search.disabled = true;
+    status.textContent = 'Loading available nutrition…';
+    try {
+      const { recipe } = await ctx.request(`/api/mealie/recipes?slug=${encodeURIComponent(slug)}`);
+      if (!form.isConnected) return;
+      const portions = form.elements.servings;
+      if (!portions.validity.valid) {
+        status.textContent = 'Enter a valid number of servings, then try again.';
+        portions.focus();
+        return;
+      }
+      const amount = portions.value === '' ? 1 : portions.valueAsNumber;
+      const values = nutrientKeys.flatMap((key) => {
+        const perServing = recipe?.nutrition?.[key];
+        if (!Number.isFinite(perServing) || perServing < 0 || !Number.isFinite(perServing * amount)) return [];
+        return [[key, Number((perServing * amount).toPrecision(10))]];
+      });
+      if (!values.length) {
+        status.textContent = 'This Mealie recipe has no tracked nutrition values.';
+        return;
+      }
+      let filled = 0;
+      for (const [key, value] of values) {
+        const control = form.elements[key];
+        if (control.value === '' && !control.validity.badInput) { control.value = value; filled++; }
+      }
+      if (filled) {
+        if (!form.elements.name.value.trim()) form.elements.name.value = recipe.name;
+        if (!portions.value) portions.value = amount;
+        source.value = slug;
+        status.textContent = `Filled ${filled} ${filled === 1 ? 'value' : 'values'} for ${displayNumber.format(amount)} ${amount === 1 ? 'serving' : 'servings'}. Review your amounts before saving.`;
+      } else {
+        status.textContent = 'The available values are already filled in. Your amounts were kept.';
+      }
+    } catch (error) {
+      status.textContent = error.message || 'Mealie nutrition could not be loaded.';
+    } finally {
+      use.disabled = false;
+      search.disabled = false;
+    }
+  }
+
+  async function searchRecipes() {
+    if (search.disabled) return;
+    const term = query.value.trim() || form.elements.name.value.trim();
+    if (!term) { status.textContent = 'Enter a food or recipe name to search.'; query.focus(); return; }
+    search.disabled = true;
+    results.replaceChildren();
+    status.textContent = 'Searching Mealie…';
+    try {
+      const { recipes } = await ctx.request(`/api/mealie/recipes?q=${encodeURIComponent(term)}`);
+      if (!form.isConnected) return;
+      if (!recipes?.length) { status.textContent = 'No matching recipes in Mealie.'; return; }
+      const choices = select(undefined, recipes.map(({ slug, name }) => [slug, name]), recipes[0].slug);
+      const apply = button('Fill available nutrition', () => copyNutrition(choices.value, apply));
+      results.append(field('Recipe', choices), apply);
+      status.textContent = '';
+    } catch (error) {
+      status.textContent = error.message || 'Could not search Mealie.';
+    } finally {
+      search.disabled = false;
+    }
+  }
+
+  query.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); void searchRecipes(); }
+  });
+  form.elements.name.closest('label').after(el('details', { className: 'stack tracker-wide' }, el('summary', {}, 'Get nutrition from Mealie'),
+    el('div', { className: 'stack' }, field('Food or recipe name', query), search, results, status,
+      el('small', { className: 'muted' }, 'Enter your servings or leave it blank for one serving. Mealie fills only empty amounts it has data for.')),
+    source));
+}
+
 function mealPanel(ctx, date) {
   return recordPanel(ctx, {
     kind: 'food', title: 'Meal and nutrition log', submit: 'Log food',
     filter: (record) => record.date === date,
-    hint: 'Add foods manually or edit an imported meal. For manual entries, enter nutrition for the portion recorded.',
+    hint: 'Log the food and portion you ate. You can also edit meals imported from your Mealie plan.',
     fields: (record) => [field('Meal', choice('meal', mealOptions, record.meal, { required: true })),
       field('Food or meal', input('name', 'text', record.name ?? '', { maxlength: 200, required: true })),
       record.source === 'mealie' ? field('Personal servings', number('personalServings', personalServings(record), { required: true, step: 0.01 }),
@@ -506,6 +670,7 @@ function mealPanel(ctx, date) {
       field('Diet notes', note('notes', record.notes))],
     parse: (values, record) => ({ ...values, date, ...numeric(values, [...nutrientKeys, record.source === 'mealie' ? 'personalServings' : 'servings']),
       ...(record.source === 'mealie' ? { sourceEdited: true } : {}) }),
+    enhanceForm: (form, record) => addMealieNutrition(ctx, form, record),
     label: (record) => record.name,
     details: mealDetails,
     afterRemove(draft, record) {
@@ -522,7 +687,7 @@ function personalServings(record) {
 
 function mealDetails(record) {
   const fromMealie = record.source === 'mealie';
-  return [record.meal, fromMealie ? `Mealie · ${personalServings(record)} personal servings` : null,
+  return [record.meal, fromMealie ? `Mealie · ${personalServings(record)} personal servings` : record.nutritionRecipe ? 'Nutrition from Mealie' : null,
     valueWithUnit(record.servings, fromMealie ? 'planned servings' : 'servings'),
     fromMealie && nutrientKeys.some((key) => Number.isFinite(record[key])) ? 'Nutrition per serving' : null,
     ...nutrientFields.filter(([key]) => Number.isFinite(record[key])).map(([key, label]) => `${label}: ${displayNumber.format(record[key])}`)];

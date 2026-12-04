@@ -66,6 +66,12 @@ export function renderWorkout(ctx, model, { routine, options, saveCompleted }) {
   let redraw = () => {};
   let lastSecond;
   let alive = true;
+  const shared = ctx.linkTimer?.('workout', 'Workout session', () => {
+    if (!model.run || model.run.phase === 'done') return;
+    setPhase('done', 0);
+    announce.textContent = 'Workout stopped from another device.';
+    render();
+  }, ctx.whileVisible);
 
   function setPhase(phase, left, running = false) {
     const run = model.run;
@@ -87,6 +93,7 @@ export function renderWorkout(ctx, model, { routine, options, saveCompleted }) {
   function beginMovement(unlock = false) {
     const appointment = model.run.steps[model.run.index];
     setPhase('exercise', appointment.seconds * 1000, true);
+    shared?.control('resume');
     announce.textContent = `Start ${appointment.label}.`;
     cue('start', unlock);
     redraw();
@@ -94,6 +101,7 @@ export function renderWorkout(ctx, model, { routine, options, saveCompleted }) {
 
   function ready() {
     setPhase('ready', 0);
+    shared?.control('pause');
     announce.textContent = 'Ready for the next movement. Start when you feel ready.';
     cue('ready');
     redraw();
@@ -105,6 +113,7 @@ export function renderWorkout(ctx, model, { routine, options, saveCompleted }) {
     if (completed) run.completed.push(movement);
     if (++run.index >= run.steps.length) {
       setPhase('done', 0);
+      shared?.control('stop');
       announce.textContent = 'Workout finished.';
       cue('finish');
       render();
@@ -122,6 +131,7 @@ export function renderWorkout(ctx, model, { routine, options, saveCompleted }) {
     if (!run || run.deadline === null) return;
     run.left = Math.max(0, run.deadline - performance.now());
     run.deadline = null;
+    shared?.control('pause');
     announce.textContent = hidden ? 'Workout paused when you left the timer. Tap Resume when ready.' : 'Workout paused.';
     redraw();
   }
@@ -268,6 +278,7 @@ export function renderWorkout(ctx, model, { routine, options, saveCompleted }) {
       const steps = plannedSteps(model.mode);
       if (!steps.length || steps.some(step => !step.label)) return;
       model.run = { steps, rest: model.rest, autoNext: model.autoNext, index: 0, completed: [], saved: false };
+      shared?.start();
       render();
       beginMovement(true);
       content.querySelector('h3')?.focus();
@@ -289,6 +300,7 @@ export function renderWorkout(ctx, model, { routine, options, saveCompleted }) {
       if (run.phase === 'ready') return beginMovement(true);
       if (run.deadline !== null) return pause();
       run.deadline = performance.now() + run.left;
+      shared?.control('resume');
       announce.textContent = 'Workout resumed.';
       cue('start', true);
       redraw();
@@ -298,6 +310,7 @@ export function renderWorkout(ctx, model, { routine, options, saveCompleted }) {
       else if (run.phase === 'ready' || run.phase === 'exercise') next(false);
     });
     const reset = button('Stop and reset', () => {
+      shared?.control('stop');
       model.run = null;
       announce.textContent = 'Workout reset.';
       render();

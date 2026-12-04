@@ -3,5 +3,9 @@
 !server.mjs
 !integrations.mjs
 !integration-settings.mjs
+!immich.mjs
+!timer-service.mjs
+!package.json
+!package-lock.json
 !public/
 !public/**

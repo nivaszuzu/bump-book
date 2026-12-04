@@ -1,5 +1,6 @@
 import { el, button, field, input, textarea, select, card, empty, dateKey, uid, formatDate, imageData } from './ui.js';
 import { dateOrdinal } from './model.js';
+import { immichAttachments, immichPicker } from './immich.js';
 
 const memoryKinds = [
   ['memory', 'Memory or letter'], ['milestone', 'Milestone'], ['ultrasound', 'Ultrasound'],
@@ -63,6 +64,22 @@ function recordLabel(list, value) {
 
 function labeledInput(label, name, value, type = 'text', props = {}) {
   return field(label, input(name, type, value ?? '', props));
+}
+
+function attachmentFields(ctx, controls, original) {
+  const picker = immichPicker(ctx.server ? ctx.request : null, original.immichMedia);
+  controls.push(field(original.photo ? 'Replace device photo' : 'Photo from this device', input('photo', 'file', '', { accept: 'image/*' })));
+  if (original.photo) controls.push(field('Remove device photo', input('removePhoto', 'checkbox', 'yes')));
+  if (ctx.server || original.immichMedia?.length) controls.push(picker.control);
+  return picker;
+}
+
+async function saveAttachments(data, next, original, picker) {
+  const file = data.get('photo');
+  if (file?.size) next.photo = await imageData(file);
+  else if (original.photo && !data.has('removePhoto')) next.photo = original.photo;
+  const assets = picker ? picker.assets : original.immichMedia;
+  if (assets?.length) next.immichMedia = assets;
 }
 
 function putRecord(ctx, record) {
@@ -137,11 +154,7 @@ function memoryEditor(ctx, host, original = {}) {
     controls.push(labeledInput('Birth weight (kg)', 'weight', original.weight, 'number', { min: 0.01, step: 0.01 }));
     controls.push(labeledInput('Length (cm)', 'length', original.length, 'number', { min: 0.1, step: 0.1 }));
   }
-  const supportsPhoto = kind !== 'baby-name';
-  if (supportsPhoto) {
-    controls.push(field(original.photo ? 'Replace photo' : 'Photo', input('photo', 'file', '', { accept: 'image/*' })));
-    if (original.photo) controls.push(field('Remove saved photo', input('removePhoto', 'checkbox', 'yes')));
-  }
+  const picker = kind !== 'baby-name' ? attachmentFields(ctx, controls, original) : null;
   controls.push(checkbox('Keep out of the gift book by default', 'privateEntry', original.privateEntry === true));
   controls.push(field(kind === 'birth' ? 'Birth story or welcome message' : 'Notes', textarea('notes', original.notes || '', { rows: 5, maxlength: 10000 })));
   editor(host, original.id ? `Edit ${recordLabel(memoryKinds, kind).toLowerCase()}` : recordLabel(memoryKinds, kind), controls, async data => {
@@ -154,14 +167,12 @@ function memoryEditor(ctx, host, original = {}) {
       const value = data.get(key);
       if (typeof value === 'string' && value.trim()) next[key] = value.trim();
     }
-    const file = data.get('photo');
-    if (file?.size) next.photo = await imageData(file);
-    else if (original.photo && !data.has('removePhoto')) next.photo = original.photo;
+    await saveAttachments(data, next, original, picker);
     return putRecord(ctx, next);
   });
 }
 
-function memoryDetails(record, { includePhoto = true } = {}) {
+function memoryDetails(record, { includePhoto = true, printing = false } = {}) {
   const detail = [
     record.week && `Week ${record.week}`, record.size, record.author && `From ${record.author}`, record.babyName, record.time,
     record.location, record.weight && `${record.weight} kg`, record.length && `${record.length} cm`,
@@ -169,13 +180,24 @@ function memoryDetails(record, { includePhoto = true } = {}) {
   ].filter(Boolean).join(' · ');
   return [
     detail && el('p', { class: 'muted' }, detail),
-    includePhoto && hasPhoto(record) && el('img', { class: 'memory-photo', src: record.photo, alt: record.title || record.name || 'Keepsake photo', loading: 'lazy' }),
+    ...(includePhoto ? mediaDetails(record, printing) : []),
     record.notes && el('p', { class: 'memory-notes' }, record.notes),
   ].filter(Boolean);
 }
 
 function hasPhoto(record) {
   return typeof record.photo === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(record.photo);
+}
+
+function hasMedia(record) {
+  return hasPhoto(record) || Boolean(record.immichMedia?.length);
+}
+
+function mediaDetails(record, printing = false) {
+  const attachments = immichAttachments(record.immichMedia, { printing });
+  if (!hasPhoto(record)) return attachments;
+  const localPhoto = el('img', { class: 'memory-photo', src: record.photo, alt: record.title || record.name || 'Keepsake photo', loading: 'lazy' });
+  return [localPhoto, ...attachments];
 }
 
 async function printSheet(sheet, ctx) {
@@ -186,7 +208,12 @@ async function printSheet(sheet, ctx) {
     await Promise.all(Array.from(sheet.querySelectorAll('img'), async image => {
       image.loading = 'eager';
       try { await image.decode(); }
-      catch { throw new Error(`Could not open the photo for “${image.alt}”. Exclude that entry or turn off photos and try again.`); }
+      catch {
+        if (image.hasAttribute('data-immich-photo')) {
+          image.hidden = true;
+          image.nextElementSibling.hidden = false;
+        } else throw new Error(`Could not open the photo for “${image.alt}”. Exclude that entry or turn off photos and try again.`);
+      }
     }));
     document.title = sheet.querySelector('h1').textContent;
     window.addEventListener('afterprint', () => {
@@ -203,7 +230,7 @@ async function printSheet(sheet, ctx) {
 
 function bookEntry(record, includePhotos) {
   return el('article', { class: 'book-entry' }, el('h3', {}, record.title || record.name || 'Memory'),
-    el('p', { class: 'book-date' }, formatDate(record.date)), ...memoryDetails(record, { includePhoto: includePhotos }));
+    el('p', { class: 'book-date' }, formatDate(record.date)), ...memoryDetails(record, { includePhoto: includePhotos, printing: true }));
 }
 
 function printMemories(records, ctx) {
@@ -267,7 +294,7 @@ function giftBook(ctx, records, values) {
 
 function bookPanel(ctx) {
   const records = sortRecords(ctx.state.records.filter(record => recordLabel(memoryKinds, record.kind) ||
-    recordLabel(planKinds, record.kind) || record.kind === 'baby-milestone' || hasPhoto(record)), 'asc');
+    recordLabel(planKinds, record.kind) || record.kind === 'baby-milestone' || hasMedia(record)), 'asc');
   const title = input('bookTitle', 'text', 'Our Baby’s Story', { maxlength: 150 });
   const submit = el('button', { class: 'primary', type: 'submit' }, 'Print / Save A4 PDF');
   const choices = el('div', { class: 'studio-book-entries' }, ...records.map(record => checkbox(
@@ -281,7 +308,7 @@ function bookPanel(ctx) {
     submit.disabled = true;
     try { await giftBook(ctx, records, new FormData(event.currentTarget)); }
     finally { submit.disabled = false; }
-  } }, field('Book title', title), checkbox('Include selected photos', 'bookPhotos', true),
+  } }, field('Book title', title), checkbox('Include photos and video titles', 'bookPhotos', true),
   checkbox('Include parent name, estimated due date and care team on cover', 'bookProfile'), selection,
   el('div', { class: 'actions' }, submit));
   return card('A4 baby gift book', el('p', { class: 'muted' }, 'Review the selected entries before sharing. Print or choose Save as PDF in the print dialog.'), form);
@@ -292,13 +319,13 @@ export function renderMemories(ctx) {
   const formHost = el('div', { class: 'stack' });
   const lists = el('div', { class: 'stack' });
   const kind = select('memoryKind', memoryKinds, 'memory', { 'aria-label': 'Entry type' });
-  const history = select('historyFilter', [['all', 'All entries'], ['media', 'Photos'], ...memoryKinds], 'all', { 'aria-label': 'Filter history' });
+  const history = select('historyFilter', [['all', 'All entries'], ['media', 'Photos and videos'], ...memoryKinds], 'all', { 'aria-label': 'Filter history' });
   const book = bookPanel(ctx);
   const today = dateKey();
   const prompt = prompts[Math.floor(Date.parse(today) / (7 * 24 * 60 * 60 * 1000)) % prompts.length];
   const newMemory = (category, title, notes = '') => memoryEditor(ctx, formHost, { kind: 'memory', category, title, notes });
   const refreshHistory = () => {
-    const visible = records.filter(record => history.value === 'all' || (history.value === 'media' ? hasPhoto(record) : record.kind === history.value));
+    const visible = records.filter(record => history.value === 'all' || (history.value === 'media' ? hasMedia(record) : record.kind === history.value));
     if (!visible.length) {
       lists.replaceChildren(empty('No entries yet', 'Journal entries, photos and milestones will appear here by date.'));
       return;
@@ -335,13 +362,14 @@ function planEditor(ctx, host, original = {}) {
     fields.push(field('Repeat', select('repeat', [['none', 'Does not repeat'], ['daily', 'Daily'], ['weekly', 'Weekly'], ['monthly', 'Monthly']], original.repeat || 'none')));
   }
   if (kind === 'appointment' || kind === 'baby-shower') fields.push(labeledInput('Location', 'location', original.location));
+  const picker = kind === 'baby-shower' ? attachmentFields(ctx, fields, original) : null;
   if (kind === 'budget') {
     fields.push(labeledInput('Estimated amount', 'estimate', original.estimate, 'number', { min: 0, step: 0.01 }));
     fields.push(labeledInput('Actual amount', 'actual', original.actual, 'number', { min: 0, step: 0.01 }));
   }
   const noteLabel = kind === 'question' ? 'Answer or follow-up' : kind === 'birth-plan' ? 'Preferences and people to contact' : 'Notes';
   fields.push(field(noteLabel, textarea('notes', original.notes || '', { rows: 4, maxlength: 10000 })));
-  editor(host, original.id ? `Edit ${recordLabel(planKinds, kind).toLowerCase()}` : recordLabel(planKinds, kind), fields, data => {
+  editor(host, original.id ? `Edit ${recordLabel(planKinds, kind).toLowerCase()}` : recordLabel(planKinds, kind), fields, async data => {
     const title = String(data.get('title')).trim();
     if (!title) throw new Error('Enter a title.');
     const next = { id: original.id || uid(), kind, title, date: data.get('date'), notes: String(data.get('notes') || '').trim(), done: Boolean(original.done) };
@@ -356,6 +384,7 @@ function planEditor(ctx, host, original = {}) {
       next.completedOn = original.completedOn;
       if (original.completedDates) next.completedDates = original.completedDates;
     }
+    if (picker || hasMedia(original)) await saveAttachments(data, next, original, picker);
     return putRecord(ctx, next);
   });
 }
@@ -523,6 +552,7 @@ function planRecord(ctx, record, formHost) {
     details ? el('p', {}, details) : null,
     recurringEvent && nextDate && nextDate !== record.date ? el('p', { class: 'muted' }, `Next occurrence ${formatDate(nextDate)}`) : null,
     record.notes ? el('p', { class: 'memory-notes' }, record.notes) : null,
+    ...mediaDetails(record),
     el('div', { class: 'actions' }, doneControl, button('Edit', () => planEditor(ctx, formHost, record)),
       button('Delete', () => removeRecord(ctx, record), { class: 'danger' }),
       event ? button(record.kind === 'reminder' ? 'Download calendar task' : 'Download calendar event', () => downloadCalendar([record])) : null,

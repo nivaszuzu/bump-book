@@ -36,7 +36,7 @@ jobs:
           curl --fail --silent --show-error "$base/" --output "$RUNNER_TEMP/bloom-index.html" --dump-header "$RUNNER_TEMP/bloom-headers"
           grep -qi '<!doctype html' "$RUNNER_TEMP/bloom-index.html"
           grep -qi '^permissions-policy: .*geolocation=(self)' "$RUNNER_TEMP/bloom-headers"
-          for asset in app.js styles.css tracker.css studio.css learn.js prenatal.js workout.js walking.js arcade.js arcade-games.js arcade.css trend.js sw.js manifest.webmanifest bloom-192.png bloom-512.png exercise-walk.png exercise-breathing.png exercise-seated.png exercise-cat.png exercise-walk-demo.gif; do
+          for asset in app.js styles.css tracker.css studio.css learn.js prenatal.js workout.js walking.js arcade.js arcade-games.js arcade.css trend.js immich.js immich.css timers.js sw.js manifest.webmanifest bloom-192.png bloom-512.png exercise-walk.png exercise-breathing.png exercise-seated.png exercise-cat.png exercise-walk-demo.gif; do
             curl --fail --silent --show-error "$base/$asset" --output /dev/null
           done
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$base/api/state")" = 401
@@ -64,6 +64,29 @@ jobs:
           curl --fail --silent --show-error --cookie "$cookies" --request PUT \
             --json '{"service":"mealie","action":"reset"}' "$settings" \
             | jq -e '(.integrations.mealie | not) and .integrations.radicaleEvents'
+          for endpoint in /api/timers /api/immich/settings /api/immich/timeline; do
+            test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$base$endpoint")" = 401
+          done
+          curl --fail --silent --show-error --cookie "$cookies" "$base/api/immich/settings" | jq -e 'type == "object"'
+          curl --fail --silent --show-error --cookie "$cookies" "$base/api/timers" \
+            | jq -e '(.publicKey | length) > 0 and (.timers | length) == 0'
+          guest="$RUNNER_TEMP/bloom-cookies-other-phone"
+          curl --fail --silent --show-error --cookie-jar "$guest" --json "{\"password\":\"$BLOOM_PASSWORD\"}" "$base/api/login" | jq -e '.ok'
+          timer="$(curl --fail --silent --show-error --cookie "$cookies" --json '{"label":"Smoke stopwatch","mode":"stopwatch"}' \
+            "$base/api/timers" | jq -er '.timer.id')"
+          curl --fail --silent --show-error --cookie "$guest" "$base/api/timers" \
+            | jq -e --arg id "$timer" '.timers[] | select(.id == $id and .status == "running")'
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' --cookie "$guest" \
+            --header 'Origin: https://outside.invalid' --json "{\"id\":\"$timer\",\"action\":\"stop\"}" "$base/api/timers/control")" = 403
+          curl --fail --silent --show-error --cookie "$guest" --json "{\"id\":\"$timer\",\"action\":\"stop\"}" \
+            "$base/api/timers/control" | jq -e '.timer.status == "stopped"'
+          curl --fail --silent --show-error --cookie "$cookies" --request PUT \
+            --json '{"revision":1,"data":{"smoke":true,"records":[{"id":"feed-ci","kind":"baby-feed","startedAt":"2020-01-01T00:00:00.000Z"}]}}' \
+            "$base/api/state" | jq -e '.revision == 2'
+          curl --fail --silent --show-error --cookie "$guest" --json '{"id":"feed-ci","action":"stop","journal":true}' \
+            "$base/api/timers/control" | jq -e '.journalRevision == 3'
+          curl --fail --silent --show-error --cookie "$cookies" "$base/api/state" \
+            | jq -e '.revision == 3 and .data.smoke and (.data.records[0].endedAt | type == "string")'
 
   publish:
     needs: smoke

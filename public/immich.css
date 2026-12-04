@@ -1,0 +1,60 @@
+.immich-picker { grid-column: 1 / -1; }
+.immich-selected:empty { display: none; }
+.immich-selected-item {
+  display: grid;
+  grid-template-columns: 3.25rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .65rem;
+  overflow-wrap: anywhere;
+}
+
+.immich-dialog {
+  width: min(44rem, calc(100% - 1.2rem));
+  max-height: min(90vh, 50rem);
+  max-height: min(90dvh, 50rem);
+  padding: 0;
+  overflow: hidden;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  box-shadow: var(--shadow);
+}
+.immich-dialog[open] { display: flex; flex-direction: column; }
+.immich-dialog::backdrop { background: rgb(38 29 50 / 42%); }
+.immich-dialog-content { min-height: 0; padding: 1rem; overflow-y: auto; overscroll-behavior: contain; }
+.immich-dialog-header, .immich-dialog-actions { display: flex; justify-content: space-between; align-items: center; gap: .6rem; }
+.immich-dialog-actions { flex: 0 0 auto; padding: .75rem 1rem; border-top: 1px solid var(--border); }
+.immich-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; align-items: end; }
+.immich-filters input, .immich-filters select { width: 100%; }
+.immich-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 8rem), 1fr)); gap: .55rem; }
+.immich-grid > .immich-tile { display: grid; padding: .28rem; gap: .24rem; min-width: 0; text-align: left; }
+.immich-grid > .immich-tile[aria-pressed='true'] { background: var(--accent); border-color: var(--brand); }
+.immich-thumbnail {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  aspect-ratio: 1;
+  width: 100%;
+  border-radius: .55rem;
+  color: var(--muted);
+  background: var(--background);
+}
+.immich-thumbnail > img { width: 100%; height: 100%; object-fit: cover; border-radius: 0; }
+.immich-thumbnail-placeholder, .immich-tile-label { font-size: .8rem; }
+.immich-tile-label { display: grid; min-width: 0; padding: .1rem .16rem; }
+.immich-file-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
+.immich-attachment { margin: 0; }
+.immich-attachment > video { width: min(100%, 42rem); }
+
+@media (min-width: 38rem) {
+  .immich-filters { grid-template-columns: 1fr 1fr 1fr auto; }
+}
+
+@media (max-width: 22rem) {
+  .immich-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media print {
+  .immich-attachment { break-inside: avoid; }
+}
