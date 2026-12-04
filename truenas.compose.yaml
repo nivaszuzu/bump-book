@@ -1,7 +1,8 @@
-# Set the image, password and existing writable dataset path before installing.
+# Set the password and confirm the existing writable dataset path before installing.
+# Keep the main tag so TrueNAS can detect new images for the installed app.
 services:
   bloom:
-    image: ghcr.io/your-github-owner/your-github-repository:v1.0.0
+    image: ghcr.io/nivaszuzu/bump-book:main
     init: true
     restart: unless-stopped
     read_only: true
