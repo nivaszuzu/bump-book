@@ -142,13 +142,17 @@ async function boot() {
   render();
 }
 
-function commit(mutator, { retry = true } = {}) {
+function commit(mutator, { retry = true, onSaved = render } = {}) {
   const save = async () => {
     if (!['server', 'local'].includes(mode)) return false;
     try {
       for (let attempt = 0; attempt < 2; attempt++) {
         const draft = structuredClone(state);
         const replaced = mutator(draft);
+        if (replaced === false) {
+          if (attempt > 0) onSaved(state);
+          return false;
+        }
         const payload = replaced && replaced.schema === 2 ? replaced : draft;
         const next = validateState(JSON.parse(JSON.stringify(payload)));
         if (mode === 'local') {
@@ -168,7 +172,7 @@ function commit(mutator, { retry = true } = {}) {
           }
         }
         state = next;
-        render();
+        onSaved(next);
         return true;
       }
     } catch (error) {

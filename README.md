@@ -63,6 +63,8 @@ Mealie recipe nutrition is read per serving. Missing values display as unavailab
 
 For medication, edit a schedule under **Track → Supplements and medication** and set **Daily task reminders** to **Send to Radicale Tasks**. Each scheduled time gets a recurring daily task. Edit times or switch off reminders from that same screen.
 
+The **Daily supplement doses** card checks Radicale for completions on the selected date. Use **Refresh task completions** after syncing your mobile tasks to check again. An imported dose shows **Completed in Tasks** and the time it was marked, when available. Some clients advance a recurring task to its next date without syncing a completion record. Bump Book needs a completion record for the specific task occurrence to add it to the dose history.
+
 The self-hosted app saves these settings on the server separately from the journal, so the JSON journal export excludes credentials. TrueNAS dataset snapshots include the settings. Existing environment variable settings act as defaults until a connection is saved in the app. Resetting a saved connection restores those defaults if present. Use the HTTPS app address when entering credentials remotely.
 
 ## Connect Immich photos and videos

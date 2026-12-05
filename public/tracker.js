@@ -252,38 +252,77 @@ function timeInputs(values) {
 
 const supplementName = (record) => field('Tablet or supplement', input('name', 'text', record.name ?? '', { required: true, maxlength: 160 }));
 const supplementDose = (record) => field('Dose or strength', input('dose', 'text', record.dose ?? '', { maxlength: 120 }));
+const taskDoseStatus = 'Completed in Tasks';
+const doseSlot = ({ planId, scheduledTime }) => `${planId}:${scheduledTime}`;
 let supplementDay = '';
+
+function taskScheduleOn(plan, date) {
+  return plan.radicaleReminder === true && plan.active !== false && plan.date <= date &&
+    (!plan.radicaleStartDate || plan.radicaleStartDate <= date);
+}
+
+function newTaskDoses(records, date, completions) {
+  const plans = new Map(), recordedSlots = new Set(), pending = [];
+  for (const record of records) {
+    if (record.kind === 'supplement-plan' && taskScheduleOn(record, date)) plans.set(record.id, record);
+    if (record.kind === 'supplement-dose' && record.date === date) recordedSlots.add(doseSlot(record));
+  }
+  for (const completion of completions) {
+    const plan = plans.get(completion?.planId);
+    if (!plan || !validClock(completion.scheduledTime) || !plan.times.includes(completion.scheduledTime)) continue;
+    const slot = doseSlot(completion);
+    if (recordedSlots.has(slot)) continue;
+    recordedSlots.add(slot);
+    pending.push({ planId: plan.id, name: plan.name, dose: plan.dose ?? '', date, scheduledTime: completion.scheduledTime,
+      status: taskDoseStatus, taskCompletedAt: validTime(completion.completedAt) ? completion.completedAt : null,
+      takenDate: '', takenTime: '', notes: '' });
+  }
+  return pending;
+}
 
 function renderSupplements(ctx) {
   const today = dateKey();
   const day = input('supplementDay', 'date', supplementDay || today, { required: true });
   const timeline = el('div', { className: 'stack' });
   const editor = el('div', { className: 'stack' });
+  const canSync = ctx.integrations?.radicaleTasks === true;
+  const completionFeedback = el('p', { class: 'muted', role: 'status', hidden: true });
+  const refreshButton = button('Refresh task completions', () => refreshTaskCompletions(true));
   const plans = recordsOf(ctx, 'supplement-plan');
-  const doses = recordsOf(ctx, 'supplement-dose').filter((record) => validClock(record.scheduledTime));
+  const recordedDoses = (state) => recordsOf({ state }, 'supplement-dose').filter((record) => validClock(record.scheduledTime));
+  let displayedState = ctx.state;
+  let doses = recordedDoses(displayedState);
+  let pendingRefresh;
+  let mounted = true;
   const recordDetails = (record) => [record.dose, `Scheduled ${record.scheduledTime}`, record.status,
+    record.status === taskDoseStatus && validTime(record.taskCompletedAt) &&
+      `Marked ${formatDate(record.taskCompletedAt)} ${timeLabel(record.taskCompletedAt)}`,
     record.takenTime && `Taken ${record.takenDate !== record.date ? `${formatDate(record.takenDate)} ` : ''}${record.takenTime}`];
   function editDose(plan, time, record = null) {
     const date = record?.date || day.value;
     const basis = record || plan;
+    const takenTime = record?.status === taskDoseStatus ? '' : record?.takenTime || (date === today ? localTime() : '');
     const form = formNode([supplementName(basis), supplementDose(basis),
       field('Scheduled date', input('date', 'date', date, { required: true })),
       field('Scheduled time', input('scheduledTime', 'time', time, { required: true })),
-      field('Status', select('status', ['Taken', 'Skipped'], record?.status || 'Taken')),
+      field('Status', select('status', ['Taken', 'Skipped'], record?.status === 'Skipped' ? 'Skipped' : 'Taken')),
       field('Date taken', input('takenDate', 'date', record?.takenDate || date)),
-      field('Time taken', input('takenTime', 'time', record?.takenTime || (date === today ? localTime() : ''))),
+      field('Time taken', input('takenTime', 'time', takenTime)),
       field('Notes', note('notes', record?.notes))], record ? 'Save changes' : 'Save dose', async (values) => {
       if (values.status === 'Taken' && (!values.takenDate || !validClock(values.takenTime))) return 'Enter the date and time this dose was taken.';
       const data = { ...values, planId: record?.planId || plan.id };
       if (data.status === 'Skipped') Object.assign(data, { takenDate: '', takenTime: '' });
-      const conflict = (item) => item.kind === 'supplement-dose' && item.id !== record?.id &&
+      const sameSlot = (item) => item.kind === 'supplement-dose' && item.id !== record?.id &&
         item.planId === data.planId && item.date === data.date && item.scheduledTime === data.scheduledTime;
+      const conflict = (item) => sameSlot(item) && (Boolean(record) || item.status !== taskDoseStatus);
       if (doses.some(conflict)) return 'A dose is already recorded for this scheduled time and date.';
       const saved = await ctx.commit((draft) => {
         if (draft.records.some(conflict)) throw new Error('A dose was already recorded for this scheduled time.');
-        const old = record && draft.records.find((item) => item.id === record.id);
-        if (old) Object.assign(old, data);
-        else if (!record) createRecord(draft, 'supplement-dose', data);
+        const old = record ? draft.records.find((item) => item.id === record.id) : draft.records.find(sameSlot);
+        if (old) {
+          Object.assign(old, data);
+          delete old.taskCompletedAt;
+        } else if (!record) createRecord(draft, 'supplement-dose', data);
       });
       if (saved) ctx.notify?.('Dose saved.');
     });
@@ -309,12 +348,15 @@ function renderSupplements(ctx) {
   day.addEventListener('change', () => {
     if (!day.value) return;
     supplementDay = day.value;
+    pendingRefresh = undefined;
+    refreshButton.disabled = false;
+    setCompletionFeedback('');
     editor.replaceChildren();
     showDay();
+    if (canSync) void refreshTaskCompletions();
   });
   showDay();
   const scheduleEditor = el('div', { className: 'stack' });
-  const canSync = ctx.integrations?.radicaleTasks === true;
   const busy = new Set();
 
   async function syncSchedule(plan) {
@@ -403,12 +445,83 @@ function renderSupplements(ctx) {
       button('Delete', () => deleteSchedule(plan), { className: 'danger' }),
     ])),
     plans.length ? null : el('p', { className: 'muted' }, 'No schedules yet.'));
-  const history = card('Dose history', doses.length ? el('details', {}, el('summary', {}, `View ${doses.length} recorded ${doses.length === 1 ? 'dose' : 'doses'}`),
-    ...doses.map((record) => recordRow(record, record.name, recordDetails(record), [
-      button('Edit dose', () => editDose(null, record.scheduledTime, record)),
-      button('Delete', () => removeRecord(ctx, record.id, 'this dose'), { className: 'danger' }),
-    ]))) : el('p', { className: 'muted' }, 'No doses recorded yet.'));
-  return el('div', { className: 'cards' }, card('Daily supplement doses', field('Scheduled date', day), timeline, editor), schedule, history);
+  const history = el('div', { className: 'stack' });
+  function showHistory() {
+    const open = history.querySelector('details')?.open;
+    history.replaceChildren(doses.length ? el('details', { open },
+      el('summary', {}, `View ${doses.length} recorded ${doses.length === 1 ? 'dose' : 'doses'}`),
+      ...doses.map((record) => recordRow(record, record.name, recordDetails(record), [
+        button('Edit dose', () => editDose(null, record.scheduledTime, record)),
+        record.status === taskDoseStatus ? null : button('Delete', () => removeRecord(ctx, record.id, 'this dose'), { className: 'danger' }),
+      ]))) : el('p', { className: 'muted' }, 'No doses recorded yet.'));
+  }
+  showHistory();
+
+  function setCompletionFeedback(message) {
+    completionFeedback.textContent = message;
+    completionFeedback.hidden = !message;
+  }
+
+  async function refreshTaskCompletions(manual = false) {
+    const date = day.value;
+    if (!mounted || dateOrdinal(date) === null || pendingRefresh?.date === date) return;
+    if (!plans.some((plan) => taskScheduleOn(plan, date))) {
+      if (manual) setCompletionFeedback('There are no linked task reminders for this date.');
+      return;
+    }
+    const refresh = { date };
+    pendingRefresh = refresh;
+    const current = () => mounted && pendingRefresh === refresh && day.value === date;
+    refreshButton.disabled = true;
+    if (manual) setCompletionFeedback('Checking task completions…');
+    try {
+      const query = new URLSearchParams({ date, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' });
+      const { entries } = await ctx.request(`/api/radicale/medicine-completions?${query}`);
+      if (!current()) return;
+      if (!Array.isArray(entries)) throw new Error('The server returned invalid task completions.');
+      if (!newTaskDoses(displayedState.records, date, entries).length) {
+        setCompletionFeedback(manual ? 'No new task completions for this date.' : '');
+        return;
+      }
+      const saved = await ctx.commit((draft) => {
+        if (!current()) return false;
+        const pending = newTaskDoses(draft.records, date, entries);
+        if (!pending.length) return false;
+        for (const data of pending) createRecord(draft, 'supplement-dose', data);
+      }, { onSaved: (state) => {
+        if (!mounted) return;
+        displayedState = state;
+        doses = recordedDoses(state);
+        showDay();
+        showHistory();
+      } });
+      if (current()) setCompletionFeedback(saved ? 'Task completions added to dose history.' : '');
+    } catch (error) {
+      if (current()) setCompletionFeedback(error.message || 'Could not refresh task completions.');
+    } finally {
+      if (pendingRefresh === refresh) {
+        pendingRefresh = undefined;
+        refreshButton.disabled = false;
+      }
+    }
+  }
+
+  if (canSync) {
+    const refreshVisible = () => { if (document.visibilityState === 'visible') void refreshTaskCompletions(); };
+    const timer = window.setInterval(refreshVisible, 60_000);
+    document.addEventListener('visibilitychange', refreshVisible);
+    window.addEventListener('focus', refreshVisible);
+    ctx.whileVisible(() => {
+      mounted = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refreshVisible);
+      window.removeEventListener('focus', refreshVisible);
+    });
+    refreshVisible();
+  }
+  return el('div', { className: 'cards' },
+    card('Daily supplement doses', field('Scheduled date', day), canSync ? refreshButton : null, completionFeedback, timeline, editor),
+    schedule, card('Dose history', history));
 }
 
 function timeLabel(value, showSeconds = false) {

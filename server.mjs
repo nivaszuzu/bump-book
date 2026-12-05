@@ -468,6 +468,12 @@ async function route(req, res) {
   if (pathname === '/api/radicale/calendar' && req.method === 'GET') {
     return json(res, 200, { entries: await integrations.radicaleCalendar(url.searchParams.get('kind')) });
   }
+  if (pathname === '/api/radicale/medicine-completions' && req.method === 'GET') {
+    const rows = record.data?.records;
+    const plans = Array.isArray(rows) ? rows.filter(row => row?.kind === 'supplement-plan') : [];
+    const entries = await integrations.medicineCompletions(url.searchParams.get('date'), url.searchParams.get('timeZone'), plans);
+    return json(res, 200, { entries });
+  }
   if (pathname === '/api/radicale/events' && req.method === 'POST') {
     const { uid, ics, kind } = await readJson(req, 256 * 1024);
     await integrations.putCalendarEvent(uid, ics, kind);

@@ -212,6 +212,52 @@ function calendarDate(property) {
   return { date, time: parts[4] ? parts[4] + ':' + parts[5] : null, timezone };
 }
 
+function calendarInstant(property) {
+  const { date, time, timezone } = calendarDate(property);
+  if (!time) return null;
+  const seconds = property.value.slice(13, 15);
+  const instant = new Date(`${date}T${time}:${seconds}Z`);
+  return Number.isFinite(instant.getTime()) ? { instant, timezone } : null;
+}
+
+function medicineOccurrence(fields, formatter) {
+  const start = fields['RECURRENCE-ID'] ?? (fields.DUE ? null : fields.DTSTART);
+  const parsed = calendarInstant(start ?? fields.DUE);
+  if (!parsed) return null;
+  // Generated reminder starts are one second before the scheduled dose.
+  const time = new Date(parsed.instant.getTime() + (start ? 1000 : 0));
+  if (parsed.timezone !== 'UTC') {
+    const local = time.toISOString();
+    return { date: local.slice(0, 10), time: local.slice(11, 16) };
+  }
+  const parts = Object.fromEntries(formatter.formatToParts(time).map(part => [part.type, part.value]));
+  return { date: `${parts.year}-${parts.month}-${parts.day}`, time: `${parts.hour}:${parts.minute}` };
+}
+
+function completedMedicineOccurrences(calendar, schedules, date, formatter) {
+  const matches = new Map();
+  for (const item of calendar) {
+    const { fields } = item;
+    const uid = fields.UID?.value;
+    const schedule = schedules.get(uid);
+    if (item.component !== calendarKind.task || !schedule) continue;
+    const slot = medicineOccurrence(fields, formatter);
+    if (slot?.date !== date || slot.time !== schedule.time) continue;
+
+    const override = Boolean(fields['RECURRENCE-ID']);
+    const stamp = calendarInstant(fields.COMPLETED);
+    const completedAt = stamp?.timezone === 'UTC' ? stamp.instant.toISOString() : null;
+    const status = fields.STATUS?.value.trim().toUpperCase();
+    const completed = status === 'COMPLETED' || (!status && (completedAt !== null || fields['PERCENT-COMPLETE']?.value.trim() === '100'));
+    const existing = matches.get(uid);
+    // An explicit occurrence takes precedence over the series. In a conflict at the same level, leave the dose open.
+    if (!existing || (override && !existing.override) || (override === existing.override && !completed)) {
+      matches.set(uid, { override, entry: completed ? { planId: schedule.planId, scheduledTime: schedule.time, completedAt } : null });
+    }
+  }
+  return [...matches.values()].flatMap(({ entry }) => entry ? [entry] : []);
+}
+
 function calendarEntry({ component, fields }) {
   const kind = component === calendarKind.event ? 'event' : 'task';
   const start = calendarDate((kind === 'task' && fields.DUE) || fields.DTSTART);
@@ -487,6 +533,27 @@ export function configuredIntegrations(settings, RequestError) {
       }))).flat();
       const dateOrder = entry => (entry.date ?? '9999-99-99') + (entry.time ?? '');
       return entries.sort((first, second) => dateOrder(first).localeCompare(dateOrder(second)) || first.title.localeCompare(second.title));
+    },
+
+    async medicineCompletions(date, timeZone, plans) {
+      if (!dateKey(date)) throw new RequestError(400, 'Choose a valid scheduled date.');
+      let formatter;
+      try {
+        formatter = new Intl.DateTimeFormat('en', { timeZone: timeZone || 'UTC', year: 'numeric', month: '2-digit',
+          day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
+      } catch (error) {
+        if (!(error instanceof RangeError)) throw error;
+        throw new RequestError(400, 'Choose a valid time zone.');
+      }
+      const collection = radicaleCollection('task');
+      const schedules = new Map();
+      for (const plan of plans) {
+        for (const [uid, task] of medicineReminders(plan.id, plan, RequestError)) {
+          if (task.date <= date) schedules.set(uid, { planId: plan.id, time: task.time });
+        }
+      }
+      if (!schedules.size) return [];
+      return completedMedicineOccurrences(await readRadicaleCalendar(collection), schedules, date, formatter);
     },
 
     async putCalendarEvent(uid, ics, kind = 'event') {
