@@ -1,4 +1,4 @@
-const CACHE = `bloom-shell-v8:${self.registration.scope}`;
+const CACHE = `bloom-shell-v9:${self.registration.scope}`;
 const paths = [
   '', 'index.html', 'styles.css', 'app.js', 'ui.js', 'model.js', 'tracker.js', 'studio.js', 'storage.js',
   'manifest.webmanifest', 'bloom-192.png', 'bloom-512.png',

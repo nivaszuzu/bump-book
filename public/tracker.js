@@ -3,6 +3,7 @@ import { dateOrdinal, gestation } from './model.js';
 import { dailyTrend } from './trend.js';
 
 const moodOptions = ['Okay', 'Happy', 'Calm', 'Tired', 'Anxious', 'Low', 'Mixed'];
+const sleepQualityOptions = ['Restful', 'Interrupted', 'Poor'];
 const nutrientFields = [
   ['calories', 'Energy (kcal)'], ['protein', 'Protein (g)'], ['carbs', 'Carbohydrate (g)'],
   ['fat', 'Fat (g)'], ['fiber', 'Fiber (g)'], ['folate', 'Folate (µg)'],
@@ -148,6 +149,31 @@ function recordPanel(ctx, definition) {
     ...(history.length ? [] : [el('p', { className: 'muted' }, 'No entries yet.')]));
 }
 
+function checkinTrends(ctx) {
+  const byDate = new Map();
+  for (const record of recordsOf(ctx, 'checkin')) {
+    if (!byDate.has(record.date)) byDate.set(record.date, record);
+  }
+  const measures = [
+    { label: 'Mood', fields: [['mood']], categories: moodOptions },
+    { label: 'Water', fields: [['water']], unit: 'L' },
+    { label: 'Sleep', fields: [['sleep']], unit: 'hours' },
+    { label: 'Sleep quality', fields: [['sleepQuality']], categories: sleepQualityOptions },
+    { label: 'Weight', fields: [['weight']], unit: 'kg', fitted: true },
+    { label: 'Blood pressure', fields: [['systolic', 'Systolic'], ['diastolic', 'Diastolic']], unit: 'mmHg', fitted: true },
+    { label: 'Bowel movements', fields: [['bowelMovements']], unit: 'count' },
+    { label: 'Device usage time', fields: [['deviceUsageMinutes']], unit: 'minutes' },
+  ];
+  const views = measures.map(({ fields, ...measure }) => ({
+    ...measure,
+    series: fields.map(([key, label = measure.label]) => ({
+      label,
+      values: Array.from(byDate, ([date, record]) => [date, record[key]]),
+    })),
+  }));
+  return dailyTrend({ title: 'Daily check-in trends', views });
+}
+
 function renderCheckin(ctx) {
   const checkin = {
     kind: 'checkin', title: 'Daily check-in', submit: 'Save check-in',
@@ -159,7 +185,7 @@ function renderCheckin(ctx) {
         field('Mood', choice('mood', moodOptions, record.mood)),
         field('Water (L)', number('water', record.water, { step: 0.01 })),
         field('Sleep (hours)', number('sleep', record.sleep, { max: 24, step: 0.25 })),
-        field('Sleep quality', choice('sleepQuality', ['Restful', 'Interrupted', 'Poor'], record.sleepQuality)),
+        field('Sleep quality', choice('sleepQuality', sleepQualityOptions, record.sleepQuality)),
         field('Weight (kg)', number('weight', record.weight, { min: 0.01, step: 0.01 })),
         field('Blood pressure – systolic (mmHg)', number('systolic', record.systolic, { min: 1, step: 1 })),
         field('Blood pressure – diastolic (mmHg)', number('diastolic', record.diastolic, { min: 1, step: 1 })),
@@ -196,7 +222,7 @@ function renderCheckin(ctx) {
     label: (record) => record.name,
     details: (record) => [record.time, record.type, record.dose],
   };
-  return el('div', { className: 'cards' }, recordPanel(ctx, checkin), recordPanel(ctx, medication),
+  return el('div', { className: 'cards' }, checkinTrends(ctx), recordPanel(ctx, checkin), recordPanel(ctx, medication),
     card('Scheduled supplements', el('a', { className: 'button', href: '#supplements' }, 'Open supplement schedule')));
 }
 

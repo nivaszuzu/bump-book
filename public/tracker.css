@@ -42,3 +42,7 @@
   .tracker-nutrients { grid-template-columns: 1fr; }
   .tracker-weight-table th, .tracker-weight-table td { padding-inline: .2rem; }
 }
+
+@media (max-width: 440px) {
+  .tracker-trend-controls:has(select[name="chartMeasure"]) .field { flex-basis: 100%; max-width: none; }
+}

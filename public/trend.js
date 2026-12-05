@@ -16,12 +16,13 @@ function svg(tag, attrs, value) {
   return node;
 }
 
-function collect(series) {
+function collect(series, categorical) {
   const days = new Map();
   series.forEach(({ values }, index) => {
     for (const [date, value] of values) {
       const day = dateOrdinal(date);
-      if (day === null || !Number.isFinite(value) || value < 0) continue;
+      const valid = categorical ? typeof value === 'string' && value.trim() : Number.isFinite(value) && value >= 0;
+      if (day === null || !valid) continue;
       if (!days.has(day)) days.set(day, Array(series.length).fill(null));
       days.get(day)[index] = value;
     }
@@ -50,19 +51,25 @@ function scaleOf(values, fitted) {
 }
 
 function chart(rows, options, first, last) {
-  const { title, label, unit, series, connectRecorded, fitted } = options;
+  const { title, label, unit, series, connectRecorded, fitted, categories } = options;
   const allValues = rows.flatMap(([, values]) => values.filter(value => value !== null));
-  const { low, high, steps } = scaleOf(allValues, fitted);
-  const left = 44, right = 343, top = 14, bottom = 141;
+  const recorded = categories ? new Set(allValues) : null;
+  const levels = categories ? [...new Set([...categories, ...recorded])].filter(value => recorded.has(value)) : null;
+  const positions = levels ? new Map(levels.map((value, index) => [value, levels.length - index - 1])) : null;
+  const { low, high, steps } = levels ? { low: -0.5, high: levels.length - 0.5 } : scaleOf(allValues, fitted);
+  const left = levels ? 100 : 44, right = 343, top = 14, bottom = Math.max(141, top + (levels?.length ?? 0) * 17);
   const x = day => first === last ? (left + right) / 2 : left + (day - first) / (last - first) * (right - left);
-  const y = value => bottom - (value - low) / (high - low) * (bottom - top);
-  const drawing = svg('svg', { viewBox: '0 0 360 172', class: 'tracker-trend-plot', role: 'img',
+  const y = value => bottom - ((positions ? positions.get(value) : value) - low) / (high - low) * (bottom - top);
+  const drawing = svg('svg', { viewBox: `0 0 360 ${bottom + 31}`, class: 'tracker-trend-plot', role: 'img',
     'aria-label': `${title}${label ? `, ${label}` : ''}${unit ? ` in ${unit}` : ''}. Recorded values are listed below.` });
-  const ticks = Array.from({ length: steps + 1 }, (_, index) => low + (high - low) * (index / steps));
+  const ticks = levels ?? Array.from({ length: steps + 1 }, (_, index) => low + (high - low) * (index / steps));
   for (const tick of ticks) {
     const height = y(tick);
-    drawing.append(svg('line', { x1: left, x2: right, y1: height, y2: height, class: 'tracker-trend-grid' }),
-      svg('text', { x: left - 7, y: height + 4, 'text-anchor': 'end' }, axisFormat.format(tick)));
+    const label = levels ? tick : axisFormat.format(tick);
+    const shortLabel = levels && label.length > 13 ? `${label.slice(0, 12)}…` : label;
+    const text = svg('text', { x: left - 7, y: height + 4, 'text-anchor': 'end' }, shortLabel);
+    if (shortLabel !== label) text.append(svg('title', {}, label));
+    drawing.append(svg('line', { x1: left, x2: right, y1: height, y2: height, class: 'tracker-trend-grid' }), text);
   }
   const span = last - first;
   const labels = first === last ? [first] : span < 5 ? [first, last] : [first, first + Math.round(span / 3), first + Math.round(span * 2 / 3), last];
@@ -74,17 +81,17 @@ function chart(rows, options, first, last) {
     let previousDay = null;
     const segments = [];
     const dots = [];
-    const drawDots = rows.length < 150;
+    const drawDots = Boolean(levels) || rows.length < 150;
     for (const [day, values] of rows) {
       const value = values[index];
       if (value === null) continue;
       const start = previousDay === null || (!connectRecorded && day !== previousDay + 1);
       const point = [x(day).toFixed(2), y(value).toFixed(2)];
-      segments.push(`${start ? 'M' : 'L'}${point.join(',')}`);
+      if (!levels) segments.push(`${start ? 'M' : 'L'}${point.join(',')}`);
       if (drawDots || start) dots.push(point);
       previousDay = day;
     }
-    drawing.append(svg('path', { d: segments.join(' '), class: `${className} tracker-trend-line`, fill: 'none' }));
+    if (segments.length) drawing.append(svg('path', { d: segments.join(' '), class: `${className} tracker-trend-line`, fill: 'none' }));
     for (const [cx, cy] of dots) drawing.append(svg('circle', { cx, cy, r: drawDots ? 3.25 : 1.5, class: `${className} tracker-trend-dot` }));
   });
   return drawing;
@@ -101,22 +108,24 @@ function valuesTable(rows, series, unit) {
           series.map(({ label }) => el('th', { scope: 'col' }, label, unit ? el('small', {}, unit) : null)))),
         el('tbody', {}, visible.map(([day, values]) => el('tr', {},
           el('th', { scope: 'row' }, el('time', { datetime: toDate(day) }, formatDate(toDate(day)))),
-          values.map(value => el('td', {}, value === null ? '—' : formats.format(value))))))));
+          values.map(value => el('td', {}, typeof value === 'number' ? formats.format(value) : value ?? '—')))))));
   });
   return data;
 }
 
 export function dailyTrend({ title, series, unit = '', hint, through = dateKey(), range, connectRecorded = false, fitted = false, views }) {
-  const modes = (views || [{ series, unit, connectRecorded, fitted }]).map(view => ({ ...view, rows: collect(view.series) }));
+  const modes = (views || [{ series, unit, connectRecorded, fitted }])
+    .map(view => ({ ...view, rows: collect(view.series, Boolean(view.categories)) }));
   const latest = dateOrdinal(through) ?? dateOrdinal(dateKey());
   const rendered = el('div', { class: 'stack compact', 'aria-live': 'polite' });
   if (modes.every(mode => !mode.rows.length)) {
     return card(title, hint ? el('p', { class: 'muted' }, hint) : null, el('p', { class: 'muted' }, 'Log an entry to see this graph.'));
   }
   const remembered = selections.get(title);
-  const firstMeasure = String(modes.findIndex(mode => mode.rows.length));
+  const recentMeasure = modes.findIndex(mode => mode.rows.some(([day]) => day >= latest - 29 && day <= latest));
+  const defaultRange = range || (recentMeasure >= 0 ? '30' : 'all');
+  const firstMeasure = String(defaultRange === '30' && recentMeasure >= 0 ? recentMeasure : modes.findIndex(mode => mode.rows.length));
   const viewPicker = modes.length > 1 ? select('chartMeasure', modes.map((view, index) => [String(index), view.label]), remembered?.view || firstMeasure) : null;
-  const defaultRange = range || (modes.some(mode => mode.rows.some(([day]) => day >= latest - 29)) ? '30' : 'all');
   const rangePicker = select('chartRange', rangeOptions, remembered?.range || defaultRange);
   function draw() {
     const view = modes[Number(viewPicker?.value || 0)];
