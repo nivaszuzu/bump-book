@@ -57,7 +57,6 @@ jobs:
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' --cookie "$cookies" --request PUT --json '{"revision":0,"data":{}}' "$base/api/state")" = 409
           docker restart bloom-smoke
           curl --fail --retry 10 --retry-all-errors --retry-delay 1 --silent --show-error "$base/healthz" | jq -e '.ok'
-          curl --fail --silent --show-error --cookie-jar "$cookies" --json "{\"password\":\"$BLOOM_PASSWORD\"}" "$base/api/login" | jq -e '.ok'
           curl --fail --silent --show-error --cookie "$cookies" "$base/api/state" | jq -e '.revision == 1 and .data.smoke'
           curl --fail --silent --show-error --cookie "$cookies" "$settings" \
             | jq -e '.settings.mealie.saved and .settings.radicale.saved and .integrations.radicaleTasks'
@@ -87,6 +86,11 @@ jobs:
             "$base/api/timers/control" | jq -e '.journalRevision == 3'
           curl --fail --silent --show-error --cookie "$cookies" "$base/api/state" \
             | jq -e '.revision == 3 and .data.smoke and (.data.records[0].endedAt | type == "string")'
+          curl --fail --silent --show-error --cookie "$guest" --json '{}' "$base/api/logout" | jq -e '.ok'
+          docker restart bloom-smoke
+          curl --fail --retry 10 --retry-all-errors --retry-delay 1 --silent --show-error "$base/healthz" | jq -e '.ok'
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' --cookie "$guest" "$base/api/state")" = 401
+          curl --fail --silent --show-error --cookie "$cookies" "$base/api/state" | jq -e '.revision == 3 and .data.smoke'
 
   publish:
     needs: smoke

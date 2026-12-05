@@ -175,6 +175,10 @@ progress::-moz-progress-bar { background: var(--brand); border-radius: 99px; }
   .pregnancy-guide-grid { grid-template-columns: 1fr; }
 }
 
+@media (pointer: coarse) {
+  #app, .layout { touch-action: pan-x pan-y; }
+}
+
 @media screen and (max-width: 705px) {
   html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
   body { min-height: 0; }

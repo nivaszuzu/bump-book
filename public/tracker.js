@@ -163,12 +163,17 @@ function renderCheckin(ctx) {
         field('Weight (kg)', number('weight', record.weight, { min: 0.01, step: 0.01 })),
         field('Blood pressure – systolic (mmHg)', number('systolic', record.systolic, { min: 1, step: 1 })),
         field('Blood pressure – diastolic (mmHg)', number('diastolic', record.diastolic, { min: 1, step: 1 })),
+        field('Bowel movements (count)', number('bowelMovements', record.bowelMovements, { step: 1 })),
+        field('Device usage time (minutes)', number('deviceUsageMinutes', record.deviceUsageMinutes, { max: 1440, step: 1 })),
         field('Symptoms', note('symptoms', record.symptoms)),
         field('Cravings', note('cravings', record.cravings)),
         field('Notes', note('notes', record.notes)),
       ];
     },
-    parse: (values) => ({ ...values, ...numeric(values, ['water', 'sleep', 'weight', 'systolic', 'diastolic']) }),
+    parse: (values) => ({
+      ...values,
+      ...numeric(values, ['water', 'sleep', 'weight', 'systolic', 'diastolic', 'bowelMovements', 'deviceUsageMinutes']),
+    }),
     find: (draft, data) => draft.records.find((record) => record.kind === 'checkin' && record.date === data.date),
     validate(record, editing) {
       if ((record.systolic == null) !== (record.diastolic == null)) return 'Enter both blood pressure readings or leave both blank.';
@@ -178,6 +183,8 @@ function renderCheckin(ctx) {
     label: (record) => record.mood || 'Check-in',
     details: (record) => [valueWithUnit(record.water, 'L water'), valueWithUnit(record.sleep, 'h sleep'), record.sleepQuality,
       valueWithUnit(record.weight, 'kg'), record.systolic && `${record.systolic}/${record.diastolic} mmHg`,
+      valueWithUnit(record.bowelMovements, record.bowelMovements === 1 ? 'bowel movement' : 'bowel movements'),
+      valueWithUnit(record.deviceUsageMinutes, 'min device use'),
       record.symptoms && `Symptoms: ${record.symptoms}`, record.cravings && `Cravings: ${record.cravings}`],
   };
   const medication = {

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, scrypt as deriveKey, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, scrypt as deriveKey, timingSafeEqual } from 'node:crypto';
 import { constants, createReadStream } from 'node:fs';
 import { access, mkdir, open, readFile, realpath, rename, stat, unlink } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -13,11 +13,12 @@ import { createSharedTimers } from './timer-service.mjs';
 
 const scrypt = promisify(deriveKey);
 const maxStateBytes = 40 * 1024 * 1024;
-const sessionSeconds = 7 * 24 * 60 * 60;
+const sessionSeconds = 365 * 24 * 60 * 60;
+const sessionRefreshMs = (sessionSeconds - 30 * 24 * 60 * 60) * 1000;
+const maxSessions = 100;
 const loginPeriod = 15 * 60 * 1000;
 const maxLoginAttempts = 8;
 const requestsByAddress = new Map();
-const sessions = new Map();
 const securityHeaders = {
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; font-src 'self'; worker-src 'self'; manifest-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
   'Cross-Origin-Resource-Policy': 'same-origin',
@@ -60,8 +61,6 @@ const password = await readSecret('BLOOM_PASSWORD');
 if (password.length < 12 || Buffer.byteLength(password) > 1024) {
   throw new Error('Set BLOOM_PASSWORD or BLOOM_PASSWORD_FILE to a password of at least 12 characters and at most 1024 bytes.');
 }
-const salt = randomBytes(16);
-const passwordHash = await scrypt(password, salt, 64);
 const cookieSecure = /^(1|true|yes)$/i.test(process.env.BLOOM_COOKIE_SECURE || '');
 const cookieName = cookieSecure ? '__Host-bloom_session' : 'bloom_session';
 const publicOrigin = process.env.BLOOM_PUBLIC_ORIGIN
@@ -79,6 +78,22 @@ await access(dataDir, constants.R_OK | constants.W_OK).catch(() => {
   throw new Error('BLOOM_DATA_DIR must be readable and writable by the server user.');
 });
 const stateFile = path.join(dataDir, 'state.json');
+const sessionFile = path.join(dataDir, '.sessions.json');
+const savedSessions = await loadSessions();
+const salt = savedSessions?.salt ?? randomBytes(16).toString('hex');
+const passwordHash = await scrypt(password, salt, 64);
+let sessions = new Map();
+let sessionQueue = Promise.resolve();
+if (savedSessions) {
+  const signature = Buffer.from(savedSessions.signature, 'hex');
+  if (timingSafeEqual(signature, signSessions(savedSessions.entries))) {
+    const now = Date.now();
+    sessions = new Map(savedSessions.entries.filter(([, expires]) => expires > now));
+  } else {
+    // A changed password invalidates all previously issued session cookies.
+    await persistSessions(sessions);
+  }
+}
 const integrationSettings = await createIntegrationSettings(dataDir, await readIntegrationEnvironment(readSecret), RequestError);
 const immich = await createImmich(dataDir, RequestError);
 let record = await loadRecord();
@@ -127,21 +142,25 @@ async function loadRecord() {
   }
 }
 
-async function persist(next) {
-  const temporary = path.join(dataDir, `.state-${randomBytes(8).toString('hex')}.tmp`);
+async function writeDataFile(filename, data) {
+  const temporary = path.join(dataDir, `.write-${randomBytes(8).toString('hex')}.tmp`);
   try {
     const file = await open(temporary, 'wx', 0o600);
     try {
-      await file.writeFile(JSON.stringify(next));
+      await file.writeFile(JSON.stringify(data));
       await file.sync();
     } finally {
       await file.close();
     }
-    await rename(temporary, stateFile);
-    record = next;
+    await rename(temporary, filename);
   } finally {
     await unlink(temporary).catch(() => {});
   }
+}
+
+async function persist(next) {
+  await writeDataFile(stateFile, next);
+  record = next;
 }
 
 async function withSaveLock(task) {
@@ -222,12 +241,52 @@ function sessionId(req) {
   return id && /^[\w-]{43}$/.test(id) ? id : null;
 }
 
-function isAuthenticated(id) {
-  const expires = sessions.get(id);
-  if (!expires) return false;
-  if (expires > Date.now()) return true;
-  sessions.delete(id);
-  return false;
+function sessionKey(id) {
+  return id ? createHash('sha256').update(id).digest('hex') : null;
+}
+
+async function loadSessions() {
+  try {
+    const saved = JSON.parse(await readFile(sessionFile, 'utf8'));
+    if (!isRecordObject(saved) || typeof saved.salt !== 'string' || !/^[a-f0-9]{32}$/.test(saved.salt) ||
+        typeof saved.signature !== 'string' || !/^[a-f0-9]{64}$/.test(saved.signature) ||
+        !Array.isArray(saved.entries) || saved.entries.length > maxSessions) return null;
+    return saved;
+  } catch (error) {
+    if (error.code === 'ENOENT' || error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
+function signSessions(entries) {
+  return createHmac('sha256', passwordHash).update('bump-book sessions v1\0').update(JSON.stringify(entries)).digest();
+}
+
+async function persistSessions(next) {
+  const entries = [...next];
+  const signature = signSessions(entries).toString('hex');
+  await writeDataFile(sessionFile, { salt, signature, entries });
+  sessions = next;
+}
+
+function withSessionLock(update) {
+  const operation = sessionQueue.then(update);
+  sessionQueue = operation.catch(() => {});
+  return operation;
+}
+
+function shouldRefreshSession(key) {
+  const remaining = (sessions.get(key) ?? 0) - Date.now();
+  return remaining > 0 && remaining <= sessionRefreshMs;
+}
+
+async function refreshSession(id, key, res) {
+  if (!shouldRefreshSession(key)) return;
+  await withSessionLock(async () => {
+    if (!shouldRefreshSession(key)) return;
+    await persistSessions(new Map(sessions).set(key, Date.now() + sessionSeconds * 1000));
+    res.setHeader('Set-Cookie', sessionCookie(id, sessionSeconds));
+  });
 }
 
 function sessionCookie(id, maxAge) {
@@ -270,13 +329,15 @@ async function login(req, res, currentId) {
     return json(res, 401, { error: 'Incorrect password.' });
   }
   requestsByAddress.delete(address);
-  sessions.delete(currentId);
-  for (const [id, expires] of sessions) {
-    if (expires <= now) sessions.delete(id);
-  }
-  if (sessions.size >= 100) sessions.delete(sessions.keys().next().value);
   const id = randomBytes(32).toString('base64url');
-  sessions.set(id, now + sessionSeconds * 1000);
+  await withSessionLock(async () => {
+    const issuedAt = Date.now();
+    const existingKey = sessionKey(currentId);
+    const next = new Map([...sessions].filter(([key, expires]) => key !== existingKey && expires > issuedAt));
+    if (next.size >= maxSessions) next.delete(next.keys().next().value);
+    next.set(sessionKey(id), issuedAt + sessionSeconds * 1000);
+    await persistSessions(next);
+  });
   return json(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(id, sessionSeconds) });
 }
 
@@ -318,18 +379,27 @@ async function route(req, res) {
   if (!pathname.startsWith('/api/')) return serveStatic(req, res, url);
 
   const id = sessionId(req);
-  const authenticated = isAuthenticated(id);
+  const key = sessionKey(id);
   const integrations = integrationSettings.integrations;
   if (pathname === '/api/status' && req.method === 'GET') {
+    await refreshSession(id, key, res).catch(error => {
+      console.error('Could not renew sign-in session:', error.code || error.name);
+    });
+    const authenticated = (sessions.get(key) ?? 0) > Date.now();
     return json(res, 200, { server: true, authenticated, integrations: integrations.status });
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') verifyOrigin(req);
   if (pathname === '/api/login' && req.method === 'POST') return login(req, res, id);
   if (pathname === '/api/logout' && req.method === 'POST') {
-    sessions.delete(id);
+    if (sessions.has(key)) {
+      await withSessionLock(async () => {
+        const next = new Map(sessions);
+        if (next.delete(key)) await persistSessions(next);
+      });
+    }
     return json(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0) });
   }
-  if (!authenticated) throw new RequestError(401, 'Please sign in.');
+  if ((sessions.get(key) ?? 0) <= Date.now()) throw new RequestError(401, 'Please sign in.');
   if (pathname === '/api/integrations/settings' && req.method === 'GET') {
     return json(res, 200, integrationSettings.describe());
   }
